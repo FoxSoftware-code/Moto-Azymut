@@ -191,14 +191,13 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
     setState(() => _regionCatalog = catalog);
   }
 
-  /// Ścieżka do pobranych kafli wybranego regionu — o ile użytkownik
-  /// jakiś wybrał i plik nadal istnieje.
-  String? _localTiles(String kind) {
+  /// Ścieżka do pobranego pliku danego rodzaju ([RegionKind]) z wybranego
+  /// regionu — o ile użytkownik jakiś wybrał i plik nadal istnieje.
+  String? _localFile(String kind) {
     final id = widget.settings.offlineRegionId;
     final store = _regions;
     if (id == null || store == null) return null;
-    final installed = store[id];
-    final path = kind == 'curvy' ? installed?.curvyPath : installed?.tilesPath;
+    final path = store[id]?.paths[kind];
     if (path == null || !File(path).existsSync()) return null;
     return path;
   }
@@ -210,7 +209,7 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
     // Pobrany region wygrywa z instancją: po to został pobrany. Ten sam
     // PmTilesVectorTileProvider czyta plik i adres HTTP, więc offline to
     // podmiana źródła, a nie druga implementacja warstwy.
-    final local = _localTiles('tiles');
+    final local = _localFile(RegionKind.tiles);
     final tiles = local ?? config.endpointUri('tiles')?.toString();
     if (tiles == null || (local == null && !config.can('tiles'))) return;
     try {
@@ -226,7 +225,7 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
   /// tippecanoe, więc instancja z pełną mapą wcale nie musi ich mieć —
   /// stąd osobna zdolność `curvy_map`, a nie założenie z kodu.
   Future<void> _loadCurvyTiles(InstanceConfig config) async {
-    final local = _localTiles('curvy');
+    final local = _localFile(RegionKind.curvy);
     final tiles = local ?? config.endpointUri('curvy')?.toString();
     if (tiles == null || (local == null && !config.can('curvy_map'))) return;
     try {

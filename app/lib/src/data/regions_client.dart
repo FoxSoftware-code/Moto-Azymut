@@ -4,7 +4,39 @@ import 'package:moto_core/moto_core.dart';
 
 import 'instance_config.dart';
 
-/// Pojedynczy plik regionu: mapa albo nakładka krętości.
+/// Rodzaje plików regionu, tak jak nazywa je `scripts/regions_index.py`.
+///
+/// Każdy rodzaj to osobne pobranie i osobna zdolność bez zasięgu:
+/// [tiles] daje mapę, [graph] trasy, [corridors] snap do krętych dróg.
+/// Rozdzielenie jest celowe — graf waży kilkakrotnie więcej niż reszta
+/// i użytkownik ma prawo wziąć samą mapę.
+abstract final class RegionKind {
+  /// Mapa wektorowa (PMTiles).
+  static const tiles = 'tiles';
+
+  /// Nakładka „mapa krętości” (PMTiles).
+  static const curvy = 'curvy';
+
+  /// Kafle routingu Valhalli — jeden `.tar` z indeksem, czytany przez mmap.
+  static const graph = 'graph';
+
+  /// Baza krętych korytarzy (SQLite + R-tree) w wersji mobilnej.
+  static const corridors = 'corridors';
+
+  /// Rozszerzenie pliku na dysku. Rodzaj spoza tej mapy jest **pomijany**,
+  /// a nie zapisywany pod zgadniętą nazwą: instancja nowsza od aplikacji
+  /// może ogłosić rodzaj, którego ta wersja nie umie użyć.
+  static const extensions = <String, String>{
+    tiles: '.pmtiles',
+    curvy: '.pmtiles',
+    graph: '.tar',
+    corridors: '.sqlite',
+  };
+
+  static bool known(String kind) => extensions.containsKey(kind);
+}
+
+/// Pojedynczy plik regionu — patrz [RegionKind].
 class RegionFile {
   const RegionFile({
     required this.kind,
@@ -12,7 +44,6 @@ class RegionFile {
     required this.sizeBytes,
   });
 
-  /// `tiles` albo `curvy` — tak nazywa je `scripts/regions_index.py`.
   final String kind;
   final Uri url;
   final int sizeBytes;
@@ -36,6 +67,29 @@ class RegionListing {
     }
     return sum;
   }
+
+  /// Plik danego rodzaju albo `null`, gdy region go nie ma.
+  RegionFile? fileOf(String kind) {
+    for (final f in files) {
+      if (f.kind == kind) return f;
+    }
+    return null;
+  }
+
+  bool has(String kind) => fileOf(kind) != null;
+
+  /// Rozmiar wybranych rodzajów. Ekran regionów pokazuje rozbicie, bo
+  /// „420 MB” i „420 MB mapy + 180 MB routingu” to dwie różne decyzje.
+  int bytesOf(Set<String> kinds) {
+    var sum = 0;
+    for (final f in files) {
+      if (kinds.contains(f.kind)) sum += f.sizeBytes;
+    }
+    return sum;
+  }
+
+  /// Rodzaje, które ta wersja aplikacji umie pobrać, w kolejności z katalogu.
+  List<String> get kinds => [for (final f in files) f.kind];
 }
 
 /// Katalog regionów instancji.
@@ -84,9 +138,14 @@ class RegionsClient {
         for (final f in rawFiles) {
           if (f is! Map) continue;
           final url = f['url'] as String?;
-          if (url == null) continue;
+          final kind = f['kind'] as String?;
+          if (url == null || kind == null) continue;
+          // Rodzaj, którego ta wersja nie zna, wypada tutaj — nie ma dla
+          // niego rozszerzenia pliku, a zgadywanie zapisałoby graf jako
+          // kafle. Instancja bywa nowsza od aplikacji.
+          if (!RegionKind.known(kind)) continue;
           files.add(RegionFile(
-            kind: f['kind'] as String? ?? 'tiles',
+            kind: kind,
             url: base.resolve(url),
             sizeBytes: (f['size_bytes'] as num?)?.toInt() ?? 0,
           ));

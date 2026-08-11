@@ -70,12 +70,24 @@ class InstalledRegion {
 
   final OfflineRegion region;
 
-  /// `tiles` / `curvy` → ścieżka pliku na urządzeniu.
+  /// Rodzaj (patrz [RegionKind]) → ścieżka pliku na urządzeniu.
+  ///
+  /// Mapa bywa **niepełna** i to jest poprawny stan: użytkownik mógł wziąć
+  /// samą mapę bez grafu routingu, który waży kilkakrotnie więcej.
   final Map<String, String> paths;
   final int bytes;
 
-  String? get tilesPath => paths['tiles'];
-  String? get curvyPath => paths['curvy'];
+  String? get tilesPath => paths[RegionKind.tiles];
+  String? get curvyPath => paths[RegionKind.curvy];
+
+  /// Kafle routingu Valhalli. `null` = ten region **nie policzy trasy**
+  /// bez zasięgu, choćby miał mapę.
+  String? get graphPath => paths[RegionKind.graph];
+
+  /// Baza krętych korytarzy na urządzeniu.
+  String? get corridorsPath => paths[RegionKind.corridors];
+
+  bool has(String kind) => paths.containsKey(kind);
 }
 
 /// Postęp pobierania. `total` bywa `null`, gdy serwer nie poda długości —
@@ -97,9 +109,10 @@ class DownloadProgress {
 
 /// Regiony pobrane na telefon: pobieranie, wznawianie, kasowanie.
 ///
-/// Pobrany region daje **mapę** bez zasięgu. Liczenie tras nadal idzie do
-/// instancji — routing offline to osobna robota (faza 3), więc UI musi
-/// mówić o tym wprost, zamiast pozwolić odkryć to w Bieszczadach.
+/// Region składa się z **osobno pobieranych rodzajów** ([RegionKind]):
+/// mapa, nakładka krętości, kafle routingu, baza korytarzy. Co z tego jest
+/// na dysku, decyduje o tym, co działa bez zasięgu — i dlatego
+/// [coverageFor] pyta o rodzaj, a nie o sam fakt pobrania regionu.
 class RegionStore extends ChangeNotifier {
   RegionStore({
     required this.directory,
@@ -117,8 +130,24 @@ class RegionStore extends ChangeNotifier {
   List<InstalledRegion> get installed => _installed.values.toList();
 
   /// Regiony w postaci, jakiej oczekuje [RegionCoverage] z rdzenia.
+  ///
+  /// Uwaga: to jest pokrycie **mapą**. Do pytania „czy tu policzę trasę bez
+  /// zasięgu” służy [coverageFor] z rodzajem [RegionKind.graph].
   List<OfflineRegion> get coverage =>
       [for (final r in _installed.values) r.region];
+
+  /// Pokrycie regionami, które mają pobrany plik danego rodzaju.
+  ///
+  /// Rozdzielenie nie jest kosmetyczne: region z samą mapą zgłaszałby przez
+  /// [coverage] pokrycie, na podstawie którego wybór silnika sięgnąłby po
+  /// routing offline, którego na dysku nie ma.
+  List<OfflineRegion> coverageFor(String kind) => [
+        for (final r in _installed.values)
+          if (r.has(kind)) r.region,
+      ];
+
+  /// Czy którykolwiek pobrany region liczy trasy bez zasięgu.
+  bool get hasOfflineRouting => coverageFor(RegionKind.graph).isNotEmpty;
 
   DownloadProgress? _progress;
   DownloadProgress? get progress => _progress;
@@ -157,13 +186,31 @@ class RegionStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Pobiera wszystkie pliki regionu. Zwraca `false`, gdy się nie udało
-  /// albo pobieranie anulowano; powód siedzi w [error].
-  Future<bool> download(RegionListing listing) async {
+  /// Pobiera pliki regionu. [kinds] zawęża do wybranych rodzajów
+  /// ([RegionKind]); `null` bierze wszystko, co katalog wystawia.
+  ///
+  /// Rodzaje **dokładają się** do tego, co już jest na dysku: dobranie
+  /// samego grafu do pobranej wcześniej mapy nie kasuje mapy. Zwraca
+  /// `false`, gdy się nie udało albo pobieranie anulowano; powód siedzi
+  /// w [error].
+  Future<bool> download(RegionListing listing, {Set<String>? kinds}) async {
     if (busy) return false;
+    final wanted = [
+      for (final f in listing.files)
+        if (kinds == null || kinds.contains(f.kind)) f,
+    ];
+    if (wanted.isEmpty) {
+      _error = 'Nie ma czego pobrać — instancja nie wystawia tych plików.';
+      notifyListeners();
+      return false;
+    }
+
     _cancelled = false;
     _error = null;
-    final total = listing.totalBytes;
+    var total = 0;
+    for (final f in wanted) {
+      total += f.sizeBytes;
+    }
     var receivedBefore = 0;
     _progress = DownloadProgress(
       regionId: listing.region.id,
@@ -172,13 +219,23 @@ class RegionStore extends ChangeNotifier {
     );
     notifyListeners();
 
-    final paths = <String, String>{};
+    // Start od tego, co już leży na dysku — pobieranie podzbioru nie może
+    // zgubić rodzajów wziętych wcześniej.
+    final existing = _installed[listing.region.id];
+    final paths = <String, String>{...?existing?.paths};
+    var bytes = existing?.bytes ?? 0;
+
     try {
       final dir = Directory('${directory.path}/${listing.region.id}');
       await dir.create(recursive: true);
 
-      for (final file in listing.files) {
-        final target = File('${dir.path}/${file.kind}.pmtiles');
+      for (final file in wanted) {
+        final target = File('${dir.path}/${file.kind}${_extensionOf(file.kind)}');
+        // Powtórne pobranie tego samego rodzaju zastępuje starą wersję,
+        // więc jego bajty nie mogą się doliczyć drugi raz.
+        if (paths.containsKey(file.kind) && await target.exists()) {
+          bytes -= await target.length();
+        }
         await _fetch(
           file: file,
           target: target,
@@ -190,14 +247,17 @@ class RegionStore extends ChangeNotifier {
           _error = 'Pobieranie przerwane. Wznów, żeby dociągnąć resztę.';
           return false;
         }
-        receivedBefore += await target.length();
+        await _verify(kind: file.kind, target: target);
+        final length = await target.length();
+        receivedBefore += length;
+        bytes += length;
         paths[file.kind] = target.path;
       }
 
       _installed[listing.region.id] = InstalledRegion(
         region: listing.region,
         paths: paths,
-        bytes: receivedBefore,
+        bytes: bytes,
       );
       await _saveManifest();
       return true;
@@ -207,6 +267,56 @@ class RegionStore extends ChangeNotifier {
     } finally {
       _progress = null;
       notifyListeners();
+    }
+  }
+
+  /// Rozszerzenie pliku dla rodzaju. Rodzaje spoza [RegionKind.extensions]
+  /// odsiewa już `RegionsClient.parse`, więc tutaj to tylko asekuracja.
+  static String _extensionOf(String kind) =>
+      RegionKind.extensions[kind] ?? '.bin';
+
+  /// Sprawdzenie nagłówka pobranego pliku.
+  ///
+  /// Zgodny rozmiar to za mało: serwer bywa źle skonfigurowany i oddaje
+  /// stronę błędu, a przerwane pobieranie potrafi się skleić z inną wersją
+  /// pliku. Uszkodzony graf ma paść tutaj, a nie przy pierwszej próbie
+  /// policzenia trasy bez zasięgu.
+  ///
+  /// Kafle map zostają bez kontroli świadomie — czyta je
+  /// `vector_map_tiles_pmtiles`, który sam mówi o złym pliku, a brak tła
+  /// mapy jest widoczny od razu i niczego nie psuje po cichu.
+  Future<void> _verify({required String kind, required File target}) async {
+    switch (kind) {
+      case RegionKind.graph:
+        // Nagłówek tara: pole `magic` to bajty 257..261 („ustar”).
+        if (await target.length() < 512) {
+          throw const FileSystemException('kafle routingu są za krótkie');
+        }
+        await _expectMagic(target, at: 257, magic: 'ustar',
+            what: 'kafle routingu nie są archiwum tar');
+      case RegionKind.corridors:
+        // Sam nagłówek pliku. Czy baza ma tabele i R-tree, sprawdza dopiero
+        // SqliteCorridorSource — tutaj nie chcemy ciągnąć sqlite3.
+        await _expectMagic(target, at: 0, magic: 'SQLite format 3',
+            what: 'baza korytarzy nie jest plikiem SQLite');
+    }
+  }
+
+  static Future<void> _expectMagic(
+    File target, {
+    required int at,
+    required String magic,
+    required String what,
+  }) async {
+    final handle = await target.open();
+    try {
+      if (at > 0) await handle.setPosition(at);
+      final head = await handle.read(magic.length);
+      if (String.fromCharCodes(head) != magic) {
+        throw FileSystemException(what, target.path);
+      }
+    } finally {
+      await handle.close();
     }
   }
 

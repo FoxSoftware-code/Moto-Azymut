@@ -232,4 +232,177 @@ void main() {
     expect(result.covered, isFalse);
     expect(result.message, contains('Pobierz'));
   });
+
+  group('rodzaje plikow regionu', _rodzajePlikow);
+}
+
+/// Bufor, który przechodzi kontrolę nagłówka **obu** nowych rodzajów naraz:
+/// „SQLite format 3” na offsecie 0 i „ustar” na 257. Dzięki temu atrapa
+/// pobierania nadal serwuje jedną treść wszystkim plikom.
+Uint8List _validHeaders({int length = 1000}) {
+  final bytes = Uint8List(length)..fillRange(0, length, 7);
+  bytes.setAll(0, 'SQLite format 3'.codeUnits);
+  bytes.setAll(257, 'ustar'.codeUnits);
+  return bytes;
+}
+
+RegionListing _fullListing({
+  String id = 'swietokrzyskie',
+  int tilesBytes = 1000,
+  int graphBytes = 1000,
+  int corridorsBytes = 1000,
+}) =>
+    RegionListing(
+      region: core.OfflineRegion(
+        id: id,
+        name: 'Świętokrzyskie',
+        bounds: const core.BBox(50.17, 19.69, 51.35, 21.88),
+        sizeBytes: tilesBytes + graphBytes + corridorsBytes,
+        dataBuilt: '2026-08-11',
+      ),
+      files: [
+        RegionFile(
+          kind: RegionKind.tiles,
+          url: Uri.parse('http://instancja.test/tiles/swietokrzyskie.pmtiles'),
+          sizeBytes: tilesBytes,
+        ),
+        RegionFile(
+          kind: RegionKind.graph,
+          url: Uri.parse('http://instancja.test/offline/valhalla_swietokrzyskie.tar'),
+          sizeBytes: graphBytes,
+        ),
+        RegionFile(
+          kind: RegionKind.corridors,
+          url: Uri.parse('http://instancja.test/offline/curvy_corridors.sqlite'),
+          sizeBytes: corridorsBytes,
+        ),
+      ],
+    );
+
+void _rodzajePlikow() {
+  late Directory dir;
+  late _FakeDownloader downloader;
+  late RegionStore store;
+
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('moto_regions_kinds_test');
+    downloader = _FakeDownloader(_validHeaders());
+    store = RegionStore(directory: dir, downloader: downloader);
+  });
+
+  tearDown(() {
+    store.dispose();
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+  });
+
+  test('każdy rodzaj ląduje pod własnym rozszerzeniem', () async {
+    expect(await store.download(_fullListing()), isTrue, reason: store.error);
+
+    final installed = store['swietokrzyskie']!;
+    expect(installed.tilesPath, endsWith('/tiles.pmtiles'));
+    // To jest ten błąd, od którego zaczął się ten krok: graf zapisany jako
+    // `graph.pmtiles` wyglądałby na mapę i nikt by tego nie zauważył.
+    expect(installed.graphPath, endsWith('/graph.tar'));
+    expect(installed.corridorsPath, endsWith('/corridors.sqlite'));
+    for (final path in installed.paths.values) {
+      expect(File(path).existsSync(), isTrue, reason: path);
+    }
+  });
+
+  test('można wziąć samą mapę, bez grafu', () async {
+    final ok = await store.download(
+      _fullListing(),
+      kinds: {RegionKind.tiles},
+    );
+
+    expect(ok, isTrue, reason: store.error);
+    expect(downloader.calls, 1, reason: 'graf i korytarze miały nie ruszyć');
+    final installed = store['swietokrzyskie']!;
+    expect(installed.tilesPath, isNotNull);
+    expect(installed.graphPath, isNull);
+    // Region niepełny to poprawny stan — ale nie zgłasza pokrycia routingiem.
+    expect(store.coverage, hasLength(1));
+    expect(store.coverageFor(RegionKind.graph), isEmpty);
+    expect(store.hasOfflineRouting, isFalse);
+  });
+
+  test('dobranie grafu nie kasuje pobranej wcześniej mapy', () async {
+    await store.download(_fullListing(), kinds: {RegionKind.tiles});
+    final ok = await store.download(_fullListing(), kinds: {RegionKind.graph});
+
+    expect(ok, isTrue, reason: store.error);
+    final installed = store['swietokrzyskie']!;
+    expect(installed.tilesPath, isNotNull, reason: 'mapa miała zostać');
+    expect(installed.graphPath, isNotNull);
+    expect(installed.bytes, 2000, reason: 'bajty obu rodzajów, bez podwajania');
+    expect(store.hasOfflineRouting, isTrue);
+  });
+
+  test('powtórne pobranie tego samego rodzaju nie dolicza bajtów dwa razy',
+      () async {
+    await store.download(_fullListing(), kinds: {RegionKind.tiles});
+    await store.download(_fullListing(), kinds: {RegionKind.tiles});
+
+    expect(store['swietokrzyskie']!.bytes, 1000);
+  });
+
+  test('niepełny region przeżywa ponowne wczytanie spisu', () async {
+    await store.download(_fullListing(), kinds: {RegionKind.tiles});
+
+    final second = RegionStore(directory: dir, downloader: downloader);
+    await second.load();
+    addTearDown(second.dispose);
+
+    expect(second['swietokrzyskie']!.tilesPath, isNotNull);
+    expect(second['swietokrzyskie']!.graphPath, isNull);
+    expect(second.hasOfflineRouting, isFalse);
+  });
+
+  test('graf bez nagłówka tara nie wchodzi do spisu', () async {
+    // Serwer oddał coś innego niż kafle routingu — ma paść tutaj, a nie
+    // przy pierwszej próbie policzenia trasy bez zasięgu.
+    downloader.content = Uint8List.fromList(List.filled(1000, 7));
+
+    final ok = await store.download(_fullListing(), kinds: {RegionKind.graph});
+
+    expect(ok, isFalse);
+    expect(store.error, contains('tar'));
+    expect(store.hasOfflineRouting, isFalse);
+  });
+
+  test('baza korytarzy bez nagłówka SQLite nie wchodzi do spisu', () async {
+    downloader.content = Uint8List.fromList(List.filled(1000, 7));
+
+    final ok =
+        await store.download(_fullListing(), kinds: {RegionKind.corridors});
+
+    expect(ok, isFalse);
+    expect(store.error, contains('SQLite'));
+  });
+
+  test('pusty wybór rodzajów mówi, że nie ma czego pobrać', () async {
+    final ok = await store.download(_fullListing(), kinds: {'nie_ma_takiego'});
+
+    expect(ok, isFalse);
+    expect(store.error, contains('Nie ma czego pobrać'));
+    expect(downloader.calls, 0);
+  });
+
+  test('rodzaj nieznany tej wersji aplikacji wypada z katalogu', () {
+    final listings = RegionsClient.parse(
+      '''
+      {"regions": [{"id": "x", "name": "X",
+        "bounds": {"min_lat": 50, "min_lon": 20, "max_lat": 51, "max_lon": 21},
+        "files": [
+          {"kind": "tiles", "url": "/tiles/x.pmtiles", "size_bytes": 10},
+          {"kind": "hologram", "url": "/tiles/x.holo", "size_bytes": 10}
+        ]}]}
+      ''',
+      base: Uri.parse('http://instancja.test'),
+    );
+
+    // Instancja bywa nowsza od aplikacji. Zgadnięte rozszerzenie zapisałoby
+    // nieznany plik pod nazwą, której nikt potem nie odczyta.
+    expect(listings.single.kinds, [RegionKind.tiles]);
+  });
 }
