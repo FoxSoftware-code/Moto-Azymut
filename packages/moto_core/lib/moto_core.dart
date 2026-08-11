@@ -1,0 +1,30 @@
+/// Logika domenowa moto-routera, wolna od Fluttera.
+///
+/// Wszystko, co da się policzyć bez ekranu, siedzi tutaj: geometria,
+/// profile, klient routingu, generator pętli, eksport GPX. Aplikacja
+/// dokłada tylko UI oraz implementacje HTTP, bazy i kafli.
+library;
+
+export 'src/ai/ai_provider.dart';
+export 'src/ai/openai_provider.dart';
+export 'src/ai/poi_source.dart';
+export 'src/ai/tour.dart';
+export 'src/ai/trip_planner.dart';
+export 'src/export/gpx.dart';
+export 'src/geo.dart';
+export 'src/geocoding/geocoder.dart';
+export 'src/hazards/hazards.dart';
+export 'src/loop/corridor_source.dart';
+export 'src/loop/http_corridor_source.dart';
+export 'src/loop/loop_planner.dart';
+export 'src/loop/loop_scoring.dart';
+export 'src/models.dart';
+export 'src/navigation/maneuver_text.dart';
+export 'src/navigation/navigation_session.dart';
+export 'src/offline/region_coverage.dart';
+export 'src/polyline.dart';
+export 'src/routing/profiles.dart';
+export 'src/routing/remote_graphhopper.dart';
+export 'src/routing/routing_provider.dart';
+export 'src/share/route_link.dart';
+export 'src/tiles/tile_provider.dart';

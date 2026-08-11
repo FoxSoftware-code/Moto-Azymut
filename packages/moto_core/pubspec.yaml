@@ -1,0 +1,17 @@
+name: moto_core
+description: Logika domenowa moto-routera - geometria, profile, routing, pętle, GPX. Bez Fluttera.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+
+# ZERO zaleznosci produkcyjnych. To nie jest asceza dla sportu:
+# pakiet ma sie kompilowac i testowac bez sieci, a warstwa HTTP i baza
+# wchodza przez interfejsy, ktore dostarcza aplikacja. Dzieki temu ten
+# sam kod pojdzie pod Android, iOS i CLI bez zmian.
+dependencies:
+
+dev_dependencies:
+  lints: ^4.0.0
+  test: ^1.24.0

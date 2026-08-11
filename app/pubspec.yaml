@@ -1,0 +1,58 @@
+name: moto_router
+description: Planer i nawigacja tras motocyklowych. Kręte drogi, dane z OSM, bez kont.
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  # Dolna granica nie jest ozdobna. Aplikacja uzywa Color.withValues
+  # (Flutter 3.27), a katalog android/ stoi na Gradle 8.10 i siega po
+  # flutter.versionCode jako wlasciwosc - jedno i drugie dziala dopiero
+  # od 3.29. Na starszym SDK build wywala sie albo w Groovym
+  # ("unable to resolve class groovy.xml.QName"), albo w kompilacji
+  # skryptu Gradle'a, i z komunikatu nie widac, ze chodzi o wersje.
+  sdk: ">=3.7.0 <4.0.0"
+  flutter: ">=3.29.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # Logika domenowa - bez Fluttera, testowalna bez emulatora.
+  moto_core:
+    path: ../packages/moto_core
+
+  # Mapa: flutter_map + vector_map_tiles to czysty Dart. Wybór podyktowany
+  # dwiema rzeczami: czytaniem PMTiles bez serwera kafli i brakiem
+  # natywnych zaleznosci, ktore utrudnialyby publikacje w F-Droid.
+  flutter_map: ^7.0.2
+  vector_map_tiles: ^8.0.0
+  vector_map_tiles_pmtiles: ^1.1.0
+  # Uzywane wprost: ThemeReader parsuje nasz styl z assetow.
+  vector_tile_renderer: ^5.2.1
+  latlong2: ^0.9.1
+
+  http: ^1.2.0
+  # Syntezator systemowy (android.speech.tts) - dziala offline, bez konta.
+  flutter_tts: ^4.0.2
+  shared_preferences: ^2.2.0
+  # Ekran nie moze zgasnac w trakcie jazdy. Czysty wrapper na
+  # FLAG_KEEP_SCREEN_ON / UIApplication.idleTimerDisabled - zero Google
+  # Play Services, wiec sciezka do F-Droida zostaje otwarta.
+  wakelock_plus: ^1.2.5
+  path_provider: ^2.1.0
+  share_plus: ^10.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  # Podmiana implementacji wakelocka w testach widgetowych.
+  wakelock_plus_platform_interface: ^1.3.0
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    # Profile sa wspoldzielone z serwerem i walidatorem w CI - aplikacja
+    # czyta te same pliki, zamiast trzymac wlasna kopie.
+    - assets/profiles/
+    - assets/style/

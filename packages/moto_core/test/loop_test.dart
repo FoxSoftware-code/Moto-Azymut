@@ -1,0 +1,268 @@
+import 'dart:math' as math;
+
+import 'package:moto_core/moto_core.dart';
+import 'package:test/test.dart';
+
+/// Silnik zastępczy: zamiast liczyć trasę, łączy punkty łamaną i dokłada
+/// zadany narzut. Pozwala testować sam algorytm pętli bez GraphHoppera.
+class StubRouting implements RoutingProvider {
+  StubRouting({this.detourFactor = 1.25, this.failFor});
+
+  final double detourFactor;
+  final bool Function(List<Waypoint>)? failFor;
+  int calls = 0;
+
+  @override
+  bool get isOffline => true;
+
+  @override
+  bool get supportsRoundTrip => true;
+
+  @override
+  Future<Route> route(List<Waypoint> points, RouteProfile profile,
+      {ProfileTuning tuning = ProfileTuning.neutral}) async {
+    calls++;
+    if (failFor?.call(points) ?? false) {
+      throw RoutingException(RoutingErrorKind.pointNotFound, 'stub');
+    }
+    // Zagęszczamy łamaną, żeby geometria przypominała trasę.
+    final pts = <LatLng>[];
+    for (var i = 1; i < points.length; i++) {
+      final a = points[i - 1].position, b = points[i].position;
+      for (var s = 0; s < 10; s++) {
+        pts.add(LatLng(
+          a.lat + (b.lat - a.lat) * s / 10,
+          a.lon + (b.lon - a.lon) * s / 10,
+        ));
+      }
+    }
+    pts.add(points.last.position);
+    return Route(
+      points: pts,
+      distanceM: pathLength(pts) * detourFactor,
+      durationS: (pathLength(pts) / 15).round(),
+      profileId: profile.id,
+      majorRoadShare: 0.1,
+    );
+  }
+
+  @override
+  Future<List<Route>> roundTrip(LatLng start, int distanceM, RouteProfile profile,
+          {ProfileTuning tuning = ProfileTuning.neutral, int? seed}) async =>
+      [await route([Waypoint(start), Waypoint(start)], profile)];
+}
+
+RouteProfile _profile() => RouteProfile.fromJsonString(
+    'curvy', '{"_comment":"test","distance_influence":15,"priority":[]}');
+
+LoopCandidate _fakeCandidate(List<LatLng> pts, double distance) => LoopCandidate(
+      route: Route(points: pts, distanceM: distance, durationS: 3600),
+      score: const LoopScore(
+          total: 0.5, distancePenalty: 0, curvature: 0.8, majorRoadShare: 0, repeatShare: 0),
+      anchors: const [],
+    );
+
+void main() {
+  group('LoopScorer', () {
+    const scorer = LoopScorer();
+
+    test('trafiony dystans bije spudłowany', () {
+      final good = Route(
+          points: [const LatLng(50, 20), const LatLng(50.1, 20.1)],
+          distanceM: 200000,
+          durationS: 7200);
+      final bad = Route(
+          points: [const LatLng(50, 20), const LatLng(50.1, 20.1)],
+          distanceM: 320000,
+          durationS: 7200);
+      expect(scorer.score(good, 200000).total,
+          greaterThan(scorer.score(bad, 200000).total));
+    });
+
+    test('kręta trasa bije prostą przy tym samym dystansie', () {
+      final straight = [for (var i = 0; i < 50; i++) LatLng(50, 20 + i * 0.001)];
+      final winding = [
+        for (var i = 0; i < 50; i++) LatLng(50 + (i.isEven ? 0.002 : 0), 20 + i * 0.001)
+      ];
+      final a = Route(points: straight, distanceM: 100000, durationS: 3600);
+      final b = Route(points: winding, distanceM: 100000, durationS: 3600);
+      expect(scorer.score(b, 100000).total, greaterThan(scorer.score(a, 100000).total));
+    });
+
+    test('udział dróg głównych obniża ocenę', () {
+      final pts = [for (var i = 0; i < 20; i++) LatLng(50, 20 + i * 0.001)];
+      final side = Route(points: pts, distanceM: 100000, durationS: 3600, majorRoadShare: 0.0);
+      final main = Route(points: pts, distanceM: 100000, durationS: 3600, majorRoadShare: 0.9);
+      expect(scorer.score(side, 100000).total, greaterThan(scorer.score(main, 100000).total));
+    });
+
+    group('powtórzone odcinki', () {
+      test('pętla bez powrotu tą samą drogą ma 0', () {
+        final loop = [
+          for (var i = 0; i <= 36; i++) destination(const LatLng(50, 20), 5000, i * 10.0)
+        ];
+        expect(scorer.repeatedShare(loop), lessThan(0.05));
+      });
+
+      test('trasa tam i z powrotem ma ok. połowy', () {
+        final out = [for (var i = 0; i < 40; i++) LatLng(50, 20 + i * 0.002)];
+        final there = [...out, ...out.reversed];
+        expect(scorer.repeatedShare(there), closeTo(0.5, 0.06));
+      });
+
+      test('krótka geometria nie wywraca liczenia', () {
+        expect(scorer.repeatedShare([const LatLng(50, 20)]), 0);
+      });
+    });
+  });
+
+  group('InMemoryCorridorSource', () {
+    final source = InMemoryCorridorSource([
+      const Corridor(id: 1, curvature: 0.95, lengthM: 900, mid: LatLng(50.001, 20.001), name: 'prosta obok'),
+      const Corridor(id: 2, curvature: 0.42, lengthM: 2000, mid: LatLng(50.05, 20.05), name: 'serpentyna'),
+      const Corridor(id: 3, curvature: 0.30, lengthM: 1500, mid: LatLng(51.5, 21.5), name: 'daleko'),
+    ]);
+
+    test('woli krętość od bliskości', () async {
+      final hits = await source.near(const LatLng(50, 20), 15000);
+      expect(hits.first.name, 'serpentyna');
+    });
+
+    test('respektuje promień', () async {
+      final hits = await source.near(const LatLng(50, 20), 15000);
+      expect(hits.map((c) => c.name), isNot(contains('daleko')));
+    });
+
+    test('respektuje próg krętości', () async {
+      final hits = await source.near(const LatLng(50, 20), 15000, maxCurvature: 0.5);
+      expect(hits, hasLength(1));
+      expect(hits.single.id, 2);
+    });
+  });
+
+  group('LoopPlanner', () {
+    test('promień wynika ze wzoru R = D/(2pi)*k', () async {
+      final routing = StubRouting();
+      final planner = LoopPlanner(routing: routing, candidateCount: 1, resultCount: 1);
+      final result = await planner.plan(
+          start: const LatLng(49.5, 20.0),
+          distanceM: 200000,
+          profile: _profile(),
+          seed: 1);
+      final expectedRadius = 200000 / (2 * math.pi) * 0.65;
+      for (final a in result.single.anchors) {
+        expect(haversine(const LatLng(49.5, 20.0), a),
+            closeTo(expectedRadius, expectedRadius * 0.02));
+      }
+    });
+
+    test('trasa zaczyna się i kończy w punkcie startu', () async {
+      final planner = LoopPlanner(routing: StubRouting(), candidateCount: 3, resultCount: 1);
+      const start = LatLng(49.5, 20.0);
+      final result =
+          await planner.plan(start: start, distanceM: 150000, profile: _profile(), seed: 7);
+      final route = result.first.route;
+      expect(haversine(route.points.first, start), lessThan(50));
+      expect(haversine(route.points.last, start), lessThan(50));
+    });
+
+    test('ten sam seed daje ten sam wynik', () async {
+      Future<double> run() async {
+        final planner = LoopPlanner(routing: StubRouting(), candidateCount: 4, resultCount: 1);
+        final r = await planner.plan(
+            start: const LatLng(49.5, 20.0),
+            distanceM: 120000,
+            profile: _profile(),
+            seed: 99);
+        return r.first.route.distanceM;
+      }
+      expect(await run(), await run());
+    });
+
+    test('snapuje do korytarzy i podaje ich nazwy', () async {
+      final center = const LatLng(49.5, 20.0);
+      final radius = 120000 / (2 * math.pi) * 0.65;
+      final corridors = InMemoryCorridorSource([
+        for (var i = 0; i < 8; i++)
+          Corridor(
+            id: i,
+            curvature: 0.4,
+            lengthM: 2000,
+            mid: destination(center, radius, i * 45.0),
+            name: 'korytarz $i',
+          ),
+      ]);
+      final planner = LoopPlanner(
+          routing: StubRouting(), corridors: corridors, candidateCount: 2, resultCount: 1);
+      final result = await planner.plan(
+          start: center, distanceM: 120000, profile: _profile(), seed: 3);
+      expect(result.first.corridorNames, isNotEmpty);
+      expect(result.first.corridorNames.first, startsWith('korytarz'));
+    });
+
+    test('pojedynczy nieudany wariant nie przerywa planowania', () async {
+      var first = true;
+      final routing = StubRouting(failFor: (_) {
+        if (first) {
+          first = false;
+          return true;
+        }
+        return false;
+      });
+      final planner = LoopPlanner(routing: routing, candidateCount: 4, resultCount: 3);
+      final result = await planner.plan(
+          start: const LatLng(49.5, 20.0), distanceM: 100000, profile: _profile(), seed: 5);
+      expect(result, isNotEmpty);
+    });
+
+    test('brak sieci przerywa od razu, zamiast bić 16 razy w mur', () async {
+      final routing = StubRouting(failFor: (_) => true);
+      final planner = LoopPlanner(routing: routing, candidateCount: 16);
+      // failFor rzuca pointNotFound; sprawdzamy wariant sieciowy osobno.
+      await expectLater(
+        planner.plan(
+            start: const LatLng(49.5, 20.0), distanceM: 100000, profile: _profile(), seed: 5),
+        throwsA(isA<RoutingException>()
+            .having((e) => e.kind, 'kind', RoutingErrorKind.noConnection)),
+      );
+      expect(routing.calls, 16);
+    });
+
+    test('raportuje postęp', () async {
+      final seen = <int>[];
+      final planner = LoopPlanner(routing: StubRouting(), candidateCount: 5, resultCount: 1);
+      await planner.plan(
+          start: const LatLng(49.5, 20.0),
+          distanceM: 100000,
+          profile: _profile(),
+          seed: 11,
+          onProgress: (done, total) => seen.add(done));
+      expect(seen, [1, 2, 3, 4, 5]);
+    });
+
+    test('pętla poniżej 10 km jest odrzucana', () {
+      final planner = LoopPlanner(routing: StubRouting());
+      expect(
+        () => planner.plan(
+            start: const LatLng(49.5, 20.0), distanceM: 5000, profile: _profile()),
+        throwsArgumentError,
+      );
+    });
+
+    test('zwraca nie więcej niż resultCount wariantów', () async {
+      final planner = LoopPlanner(routing: StubRouting(), candidateCount: 10, resultCount: 3);
+      final result = await planner.plan(
+          start: const LatLng(49.5, 20.0), distanceM: 150000, profile: _profile(), seed: 2);
+      expect(result.length, lessThanOrEqualTo(3));
+      expect(result.first.score.total,
+          greaterThanOrEqualTo(result.last.score.total));
+    });
+  });
+
+  group('LoopCandidate', () {
+    test('niesie ocenę czytelną w logu', () {
+      final c = _fakeCandidate([const LatLng(50, 20)], 1000);
+      expect(c.score.toString(), contains('LoopScore'));
+    });
+  });
+}

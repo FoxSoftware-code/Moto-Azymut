@@ -1,0 +1,271 @@
+import 'package:flutter/material.dart';
+
+import '../data/region_store.dart';
+import '../data/regions_client.dart';
+
+/// Regiony offline: co instancja ma do pobrania, co już jest na telefonie
+/// i z czego korzysta mapa.
+///
+/// Ekran mówi wprost, czego pobranie **nie** daje: trasy nadal liczy
+/// instancja. Odkrycie tego w Bieszczadach, po zjechaniu z zasięgu, jest
+/// gorsze niż jedno zdanie na ekranie.
+class RegionsPage extends StatefulWidget {
+  const RegionsPage({
+    super.key,
+    required this.store,
+    required this.available,
+    required this.activeRegionId,
+    required this.onUseOffline,
+  });
+
+  final RegionStore store;
+
+  /// Katalog z instancji. Pusty, gdy instancja nie wystawia regionów.
+  final List<RegionListing> available;
+
+  /// Region, z którego mapa czyta kafle. `null` = kafle z instancji.
+  final String? activeRegionId;
+  final ValueChanged<String?> onUseOffline;
+
+  @override
+  State<RegionsPage> createState() => _RegionsPageState();
+}
+
+class _RegionsPageState extends State<RegionsPage> {
+  @override
+  void initState() {
+    super.initState();
+    widget.store.addListener(_onStore);
+  }
+
+  @override
+  void dispose() {
+    widget.store.removeListener(_onStore);
+    super.dispose();
+  }
+
+  void _onStore() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _download(RegionListing listing) async {
+    final ok = await widget.store.download(listing);
+    if (!mounted) return;
+    final message = ok
+        ? 'Pobrano ${listing.region.name}. Mapa działa teraz bez zasięgu.'
+        : (widget.store.error ?? 'Nie udało się pobrać regionu.');
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _remove(InstalledRegion region) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Usunąć ${region.region.name}?'),
+        content: Text(
+          'Zwolni się ${formatBytes(region.bytes)}. '
+          'Pobranie na nowo wymaga zasięgu.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Zostaw'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Usuń'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    if (widget.activeRegionId == region.region.id) {
+      widget.onUseOffline(null);
+    }
+    await widget.store.remove(region.region.id);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = widget.store;
+    final progress = store.progress;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Regiony offline')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+        children: [
+          const _OfflineNote(),
+          if (widget.available.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text(
+                'Ta instancja nie wystawia regionów do pobrania. '
+                'Mapa działa wtedy tylko z zasięgiem.',
+              ),
+            ),
+          for (final listing in widget.available)
+            _RegionTile(
+              listing: listing,
+              installed: store[listing.region.id],
+              progress: progress?.regionId == listing.region.id ? progress : null,
+              busyElsewhere: store.busy && progress?.regionId != listing.region.id,
+              active: widget.activeRegionId == listing.region.id,
+              onDownload: () => _download(listing),
+              onCancel: store.cancel,
+              onRemove: () {
+                final installed = store[listing.region.id];
+                if (installed != null) _remove(installed);
+              },
+              onUse: (use) => widget.onUseOffline(use ? listing.region.id : null),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Bez tego zdania „region pobrany” brzmi jak „aplikacja działa offline”.
+class _OfflineNote extends StatelessWidget {
+  const _OfflineNote();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      color: scheme.secondaryContainer,
+      elevation: 0,
+      child: const Padding(
+        padding: EdgeInsets.all(12),
+        child: Row(
+          children: [
+            Icon(Icons.info_outline),
+            SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'Pobrany region daje mapę bez zasięgu. Liczenie tras nadal '
+                'wymaga połączenia z instancją — routing offline dopiero '
+                'powstaje.',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RegionTile extends StatelessWidget {
+  const _RegionTile({
+    required this.listing,
+    required this.installed,
+    required this.progress,
+    required this.busyElsewhere,
+    required this.active,
+    required this.onDownload,
+    required this.onCancel,
+    required this.onRemove,
+    required this.onUse,
+  });
+
+  final RegionListing listing;
+  final InstalledRegion? installed;
+  final DownloadProgress? progress;
+  final bool busyElsewhere;
+  final bool active;
+  final VoidCallback onDownload;
+  final VoidCallback onCancel;
+  final VoidCallback onRemove;
+  final ValueChanged<bool> onUse;
+
+  @override
+  Widget build(BuildContext context) {
+    final region = listing.region;
+    final downloading = progress != null;
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    region.name,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                Text(
+                  formatBytes(listing.totalBytes),
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+              ],
+            ),
+            if (region.dataBuilt != null)
+              Text(
+                'Dane z ${region.dataBuilt}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            if (downloading) ...[
+              const SizedBox(height: 8),
+              LinearProgressIndicator(value: progress!.fraction),
+              const SizedBox(height: 4),
+              Text(
+                '${formatBytes(progress!.received)} z '
+                '${formatBytes(progress!.total ?? listing.totalBytes)}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                if (installed != null && !downloading) ...[
+                  // Przelacznik zrodla kafli: jeden region na raz, bo mapa
+                  // czyta jeden plik. Wybor jest jawny - aplikacja nie
+                  // zgaduje, ktory region ma teraz sens.
+                  Expanded(
+                    child: SwitchListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      value: active,
+                      onChanged: onUse,
+                      title: const Text('Mapa z tego regionu'),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: onRemove,
+                    icon: const Icon(Icons.delete_outline),
+                    tooltip: 'Usuń pobrane dane',
+                  ),
+                ],
+                if (downloading)
+                  TextButton.icon(
+                    onPressed: onCancel,
+                    icon: const Icon(Icons.stop),
+                    label: const Text('Przerwij'),
+                  )
+                else if (installed == null)
+                  FilledButton.icon(
+                    onPressed: busyElsewhere ? null : onDownload,
+                    icon: const Icon(Icons.download),
+                    label: const Text('Pobierz'),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Rozmiar po ludzku. Bajty przy 2 GB nikomu nic nie mówią.
+String formatBytes(int bytes) {
+  if (bytes >= 1000000000) return '${(bytes / 1e9).toStringAsFixed(1)} GB';
+  if (bytes >= 1000000) return '${(bytes / 1e6).round()} MB';
+  if (bytes >= 1000) return '${(bytes / 1e3).round()} kB';
+  return '$bytes B';
+}

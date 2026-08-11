@@ -1,0 +1,141 @@
+# Kompletny stos serwerowy. `docker compose up -d` i masz wlasna instancje.
+# Wymagania minimalne dla Polski: 8 GB RAM, 20 GB dysku.
+# Import grafu GraphHoppera dla PL: ~30-60 min przy pierwszym starcie.
+
+services:
+
+  # --- Routing -------------------------------------------------------------
+  graphhopper:
+    image: israelhikingmap/graphhopper:latest
+    container_name: mr-graphhopper
+    restart: unless-stopped
+    volumes:
+      - ./data:/data
+      - ../profiles:/profiles:ro
+      - ./graphhopper-config.yml:/config.yml:ro
+    command: >
+      --input /data/${REGION_NAME:-poland}-latest.osm.pbf
+      --config /config.yml
+    environment:
+      JAVA_OPTS: "-Xmx6g -Xms2g"
+    ports:
+      - "127.0.0.1:8989:8989"
+    healthcheck:
+      # Admin port Dropwizarda. Pierwszy import PL trwa 30-60 min,
+      # stad dlugi start_period - inaczej compose ubija kontener w polowie.
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8990/healthcheck || wget -qO- http://localhost:8990/healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 90m
+
+  # --- Kafle wektorowe -----------------------------------------------------
+  # Caddy jest JEDYNYM publicznym wjazdem: kafle + proxy do routingu.
+  # Reszta uslug wisi na 127.0.0.1, wiec telefon w LAN i tak by ich nie
+  # zobaczyl. Aplikacja dostaje jeden adres instancji zamiast czterech portow.
+  tiles:
+    image: caddy:2-alpine
+    container_name: mr-tiles
+    restart: unless-stopped
+    depends_on:
+      - graphhopper
+    volumes:
+      - ./data/tiles:/srv/tiles:ro
+      - ./meta:/srv/meta:ro
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    ports:
+      - "8080:8080"
+    # PMTiles serwowane statycznie z obsluga HTTP Range.
+    # Klient czyta pojedynczy plik, zaden tileserver nie jest potrzebny.
+
+  # --- Krete korytarze -----------------------------------------------------
+  # Baza z preprocessingu, wystawiona po HTTP. Generator petli w telefonie
+  # snapuje punkty okregu do srodka kretego korytarza (ARCHITECTURE.md ->
+  # "Trasa petlowa", punkt 3) - bez tego uklada je tam, gdzie wypadl okrag.
+  #
+  # Goly python:alpine + skrypt z ./scripts: uslugi nie trzeba budowac,
+  # bo caly serwer to biblioteka standardowa (sqlite3 + http.server).
+  corridors:
+    image: python:3.12-alpine
+    container_name: mr-corridors
+    restart: unless-stopped
+    volumes:
+      - ./data:/data:ro
+      - ../scripts:/app:ro
+    # --wait: kontener startuje szybciej, niz pipeline zbuduje baze.
+    # Bez tego mielibysmy petle restartow zamiast czekania.
+    command: >
+      python3 /app/corridor_server.py
+      --db /data/curvy_corridors_${REGION_NAME:-poland}.sqlite
+      --port 8081
+      --wait
+    ports:
+      - "127.0.0.1:8081:8081"
+
+  # --- POI dla warstwy AI --------------------------------------------------
+  # Zrodlo WSPOLRZEDNYCH dla planowania jezykiem naturalnym. Model dostaje
+  # kandydatow stad i nigdy nie podaje pozycji sam (ARCHITECTURE.md ->
+  # "Warstwa AI"). Ten sam wzorzec, co korytarze: goly python + skrypt.
+  poi:
+    image: python:3.12-alpine
+    container_name: mr-poi
+    restart: unless-stopped
+    profiles: ["ai"]
+    volumes:
+      - ./data:/data:ro
+      - ../scripts:/app:ro
+    command: >
+      python3 /app/poi_server.py
+      --db /data/poi_${REGION_NAME:-poland}.sqlite
+      --port 8082
+      --wait
+    ports:
+      - "127.0.0.1:8082:8082"
+
+  # --- Jazda w grupie ------------------------------------------------------
+  mqtt:
+    image: eclipse-mosquitto:2
+    container_name: mr-mqtt
+    restart: unless-stopped
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    ports:
+      - "1883:1883"
+      - "9001:9001"   # websockets - dla klienta web i Fluttera
+    # UWAGA: brak persystencji jest CELOWY. Pozycje uczestnikow
+    # nie sa nigdzie zapisywane. Nie wlaczaj persistence.
+
+  # --- Geokodowanie i POI (opcjonalne) -------------------------------------
+  photon:
+    image: rtuszik/photon-docker:latest
+    container_name: mr-photon
+    restart: unless-stopped
+    profiles: ["full"]
+    volumes:
+      - ./data/photon:/photon/photon_data
+    ports:
+      - "127.0.0.1:2322:2322"
+
+  # --- Proxy LLM (opcjonalne) ----------------------------------------------
+  # Wystawia zgodny z OpenAI endpoint. Kieruj gdzie chcesz:
+  # wlasny Ollama/vLLM w LAN, DGX, albo zewnetrzny dostawca.
+  ai-proxy:
+    image: ghcr.io/berriai/litellm:main-latest
+    container_name: mr-ai
+    restart: unless-stopped
+    profiles: ["ai"]
+    volumes:
+      - ./litellm-config.yaml:/app/config.yaml:ro
+    environment:
+      LITELLM_MASTER_KEY: "${LITELLM_MASTER_KEY:?ustaw w .env}"
+    ports:
+      - "127.0.0.1:4000:4000"
+
+volumes:
+  caddy-data:
+
+# Uruchomienie:
+#   docker compose up -d                    # rdzen
+#   docker compose --profile ai up -d       # + warstwa AI
+#   docker compose --profile full up -d     # + geokoder

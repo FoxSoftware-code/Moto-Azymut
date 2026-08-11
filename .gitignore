@@ -1,0 +1,49 @@
+# Dane OSM i artefakty pipeline'u - nigdy do repo (setki MB, ODbL).
+server/data/*
+!server/data/.gitkeep
+*.osm.pbf
+*.pmtiles
+*.sqlite
+*.geojsonl
+planetiler.jar
+# Warstwa ostrzezen - generowana przez scripts/hazards.py z OSM i CC0 GITD.
+server/meta/hazards.geojson
+
+# Sekrety instancji
+server/.env
+.env
+
+# Flutter / Dart
+app/build/
+app/.dart_tool/
+app/.flutter-plugins*
+app/ios/Pods/
+app/android/local.properties
+app/android/.gradle/
+app/android/.kotlin/
+packages/*/.dart_tool/
+packages/*/pubspec.lock
+# Artefakty `dart test` (native_assets, test_cache, unit_test_assets).
+packages/*/build/
+.fvm/
+.packages
+*.g.dart
+*.iml
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# IDE
+.idea/
+.vscode/
+
+# System
+.DS_Store
+
+# lokalny override zasobow pod Colime
+server/docker-compose.override.yml

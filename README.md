@@ -1,0 +1,116 @@
+# moto-router *(nazwa robocza)*
+
+Otwarty planer i nawigacja tras motocyklowych. Kręte drogi, boczne asfalty,
+szutry. Dane z OpenStreetMap. Działa offline. Bez kont, bez śledzenia.
+
+**Status: faza 4 zamknięta — trasę można ułożyć zdaniem i podać dalej
+linkiem.** Stoi pipeline danych, stos serwerowy i aplikacja: kafle z własnej
+instancji albo z regionu pobranego na telefon, mapa krętości jako warstwa
+do włączenia, pięć profili, dwa suwaki strojenia, pętle w trzech wariantach
+snapowane do krętych dróg, eksport GPX i linkiem, turn-by-turn
+z zapowiedziami po polsku, planowanie językiem naturalnym.
+
+Pobrany region daje mapę offline — **trasy nadal liczy instancja**.
+Routing bez sieci to reszta fazy 3, jedyny dług tej listy.
+
+## Dlaczego jeszcze jeden planer
+
+Istniejące narzędzia rozwiązują połowę problemu. Kurviger świetnie liczy
+kręte trasy, ale jest zamknięty. OsmAnd ma doskonały offline, ale planowanie
+pod motocykl jest w nim wtórne. Mapy.cz mają najlepszą warstwę wizualną
+i najgorsze API. Ten projekt bierze z każdego to, co działa, i zostawia
+całość otwartą.
+
+## Czym to ma być
+
+- **Profile tras** — maksimum zakrętów, górskie serpentyny, boczne asfalty,
+  szutry, szybki dojazd. Plus tryb ekspercki z surowym JSON-em.
+- **Mapa krętości** — wizualizacja sinuosity dróg, zanim cokolwiek zaplanujesz.
+- **Pętle** — „daj mi 200 km z powrotem tutaj, jak najbardziej kręte".
+- **Nawigacja** — turn-by-turn, offline, po polsku.
+- **Jazda w grupie** — pozycje uczestników na żywo, bez zapisu, bez kont.
+- **Planowanie językiem naturalnym** — opcjonalne, konfigurowalne, wyłączone
+  domyślnie.
+- **Trasa linkiem** — cały plan siedzi w linku, bez serwera i bez konta.
+
+## Czym to nie ma być
+
+- Nie jest siecią społecznościową. Nie ma profilu, znajomych ani rankingu.
+- Nie zbiera telemetrii. Nie ma analytics.
+- Nie wymaga naszego serwera. Postaw własny albo użyj publicznego — twój wybór.
+
+## Start (self-hosting)
+
+```bash
+git clone <repo> && cd moto-router
+
+pip install -r scripts/requirements.txt
+cd scripts && ./build-data.sh          # ~1-2 h dla Polski
+                                       # REGION=europe/andorra -> kilkanaście sekund
+
+cd ../server && cp .env.example .env
+docker compose up -d                   # pierwszy import grafu PL: 30-60 min
+```
+
+Instancja wystawia **jeden port — 8080**. Wszystko idzie przez Caddy:
+
+| Ścieżka | Co |
+|---|---|
+| `/instance.json` | co ta instancja umie (aplikacja pyta o to przy dodawaniu) |
+| `/route` | routing (GraphHopper, tryb flexible) |
+| `/tiles/*.pmtiles` | mapa (`<region>.pmtiles`) i mapa krętości (`curvy.pmtiles`) |
+| `/regions.json` | co da się pobrać na telefon i ile to waży |
+| `/corridors` | kręte drogi w promieniu od punktu (dla generatora pętli) |
+| `/hazards.geojson` | fotoradary i miejsca podwyższonego ryzyka (opcjonalne) |
+| `/geocode` | wyszukiwanie miejsc (Photon, profil `full`) |
+| `/poi` | miejsca z OSM dla planowania zdaniem (profil `ai`) |
+| `/ai` | proxy do modelu językowego, zgodne z OpenAI (profil `ai`) |
+| `:1883` / `:9001` | MQTT jazdy w grupie |
+
+Reszta usług słucha tylko na `127.0.0.1` — telefon nie ma do nich dostępu
+i nie powinien mieć.
+
+Aplikacja: wskaż w ustawieniach adres swojej instancji.
+
+Minimum sprzętowe dla Polski: 8 GB RAM, 20 GB dysku.
+
+Pobieranie regionów na telefon wymaga działającego HTTP Range — Caddy
+z tego repo ma to włączone. Bez tego przerwane pobieranie 2 GB zaczyna się
+od zera zamiast dociągać ogon.
+
+## Co jest w repo
+
+```
+profiles/          profile tras (custom modele GraphHoppera)     Apache-2.0
+scripts/           pipeline danych OSM -> kafle, korytarze, POI  Apache-2.0
+schemas/           schemat JSON profilu                          Apache-2.0
+server/            docker compose + konfiguracje usług
+tests/             testy pipeline'u (Python)
+packages/moto_core/ logika domenowa w Darcie, bez Fluttera       GPL-3.0
+app/               klient Flutter                                GPL-3.0
+```
+
+Logika, którą da się policzyć bez ekranu — geometria, profile, klient
+routingu, generator pętli, GPX — siedzi w `moto_core` i testuje się bez
+emulatora. Aplikacja dokłada UI oraz implementacje HTTP i mapy.
+
+## Licencje
+
+| Część | Licencja | Dlaczego |
+|---|---|---|
+| Aplikacja Flutter | GPL-3.0 | Fork wraca do społeczności |
+| `profiles/`, `scripts/`, schematy | Apache-2.0 | Żeby inne projekty mogły brać |
+| Dane | ODbL (OpenStreetMap) | Wymóg licencji OSM |
+
+Atrybucja OSM jest wymagana na mapie i w każdym eksportowanym GPX.
+
+## Współpraca
+
+Zobacz [`CONTRIBUTING.md`](CONTRIBUTING.md). Szczególnie potrzebne teraz:
+
+- kalibracja profili na realnych trasach (potrzebni motocykliści z różnych
+  regionów — Bieszczady, Sudety, Kaszuby jeżdżą się inaczej)
+- tłumaczenia
+- testy na iOS (od fazy 5)
+
+Architektura: [`ARCHITECTURE.md`](ARCHITECTURE.md)

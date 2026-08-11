@@ -1,0 +1,347 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:moto_core/moto_core.dart';
+
+import 'regions_client.dart';
+
+/// Odpowiedź serwera na żądanie pobrania pliku — tyle, ile potrzebuje
+/// [RegionStore]. Własny, wąski kontrakt zamiast `package:http` wprost,
+/// żeby testy mogły podstawić strumień bez sieci i bez plików tymczasowych
+/// w cudzych katalogach.
+class DownloadResponse {
+  const DownloadResponse({
+    required this.statusCode,
+    required this.stream,
+    this.contentLength,
+  });
+
+  final int statusCode;
+  final Stream<List<int>> stream;
+
+  /// Długość **tej odpowiedzi**, a nie całego pliku: przy wznawianiu
+  /// serwer odsyła 206 i tylko brakujący ogon.
+  final int? contentLength;
+
+  bool get ok => statusCode >= 200 && statusCode < 300;
+  bool get isPartial => statusCode == 206;
+}
+
+abstract class FileDownloader {
+  /// [offset] > 0 prosi o `Range: bytes=offset-`.
+  Future<DownloadResponse> get(Uri url, {int offset = 0});
+
+  void close();
+}
+
+/// Pobieranie po HTTP. Caddy serwuje kafle z obsługą Range, więc przerwane
+/// 2 GB da się dociągnąć, a nie trzeba zaczynać od zera.
+class HttpFileDownloader implements FileDownloader {
+  HttpFileDownloader([http.Client? client]) : _client = client ?? http.Client();
+
+  final http.Client _client;
+
+  @override
+  Future<DownloadResponse> get(Uri url, {int offset = 0}) async {
+    final request = http.Request('GET', url);
+    if (offset > 0) request.headers['Range'] = 'bytes=$offset-';
+    final reply = await _client.send(request);
+    return DownloadResponse(
+      statusCode: reply.statusCode,
+      stream: reply.stream,
+      contentLength: reply.contentLength,
+    );
+  }
+
+  @override
+  void close() => _client.close();
+}
+
+/// Region pobrany na telefon.
+class InstalledRegion {
+  const InstalledRegion({
+    required this.region,
+    required this.paths,
+    required this.bytes,
+  });
+
+  final OfflineRegion region;
+
+  /// `tiles` / `curvy` → ścieżka pliku na urządzeniu.
+  final Map<String, String> paths;
+  final int bytes;
+
+  String? get tilesPath => paths['tiles'];
+  String? get curvyPath => paths['curvy'];
+}
+
+/// Postęp pobierania. `total` bywa `null`, gdy serwer nie poda długości —
+/// wtedy UI pokazuje kręciołek zamiast paska, zamiast zmyślać procenty.
+class DownloadProgress {
+  const DownloadProgress({
+    required this.regionId,
+    required this.received,
+    this.total,
+  });
+
+  final String regionId;
+  final int received;
+  final int? total;
+
+  double? get fraction =>
+      (total == null || total! <= 0) ? null : (received / total!).clamp(0.0, 1.0);
+}
+
+/// Regiony pobrane na telefon: pobieranie, wznawianie, kasowanie.
+///
+/// Pobrany region daje **mapę** bez zasięgu. Liczenie tras nadal idzie do
+/// instancji — routing offline to osobna robota (faza 3), więc UI musi
+/// mówić o tym wprost, zamiast pozwolić odkryć to w Bieszczadach.
+class RegionStore extends ChangeNotifier {
+  RegionStore({
+    required this.directory,
+    FileDownloader? downloader,
+  }) : _downloader = downloader ?? HttpFileDownloader();
+
+  /// Katalog na dane offline. Wstrzykiwany, żeby testy nie sięgały po
+  /// `path_provider` (kanał platformy nie istnieje w teście jednostkowym).
+  final Directory directory;
+  final FileDownloader _downloader;
+
+  static const _manifest = 'installed.json';
+
+  final Map<String, InstalledRegion> _installed = {};
+  List<InstalledRegion> get installed => _installed.values.toList();
+
+  /// Regiony w postaci, jakiej oczekuje [RegionCoverage] z rdzenia.
+  List<OfflineRegion> get coverage =>
+      [for (final r in _installed.values) r.region];
+
+  DownloadProgress? _progress;
+  DownloadProgress? get progress => _progress;
+
+  String? _error;
+  String? get error => _error;
+
+  bool _cancelled = false;
+  bool get busy => _progress != null;
+
+  /// Wczytuje spis pobranych regionów. Wpisy wskazujące na nieistniejące
+  /// pliki wypadają — użytkownik mógł wyczyścić dane aplikacji z systemu,
+  /// a wtedy „pobrany region” bez pliku kłamałby o pokryciu trasy.
+  Future<void> load() async {
+    _installed.clear();
+    final file = File('${directory.path}/$_manifest');
+    if (!await file.exists()) {
+      notifyListeners();
+      return;
+    }
+    try {
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is Map && decoded['regions'] is List) {
+        for (final raw in decoded['regions'] as List) {
+          final entry = _entryFromJson(raw);
+          if (entry == null) continue;
+          final complete = entry.paths.isNotEmpty &&
+              entry.paths.values.every((p) => File(p).existsSync());
+          if (complete) _installed[entry.region.id] = entry;
+        }
+      }
+    } on Object catch (_) {
+      // Uszkodzony spis to nie powód, żeby aplikacja nie wstała.
+      // Gorszy przypadek: pliki są, a spis nie — użytkownik pobierze raz jeszcze.
+    }
+    notifyListeners();
+  }
+
+  /// Pobiera wszystkie pliki regionu. Zwraca `false`, gdy się nie udało
+  /// albo pobieranie anulowano; powód siedzi w [error].
+  Future<bool> download(RegionListing listing) async {
+    if (busy) return false;
+    _cancelled = false;
+    _error = null;
+    final total = listing.totalBytes;
+    var receivedBefore = 0;
+    _progress = DownloadProgress(
+      regionId: listing.region.id,
+      received: 0,
+      total: total > 0 ? total : null,
+    );
+    notifyListeners();
+
+    final paths = <String, String>{};
+    try {
+      final dir = Directory('${directory.path}/${listing.region.id}');
+      await dir.create(recursive: true);
+
+      for (final file in listing.files) {
+        final target = File('${dir.path}/${file.kind}.pmtiles');
+        await _fetch(
+          file: file,
+          target: target,
+          regionId: listing.region.id,
+          total: total > 0 ? total : null,
+          receivedBefore: receivedBefore,
+        );
+        if (_cancelled) {
+          _error = 'Pobieranie przerwane. Wznów, żeby dociągnąć resztę.';
+          return false;
+        }
+        receivedBefore += await target.length();
+        paths[file.kind] = target.path;
+      }
+
+      _installed[listing.region.id] = InstalledRegion(
+        region: listing.region,
+        paths: paths,
+        bytes: receivedBefore,
+      );
+      await _saveManifest();
+      return true;
+    } on Object catch (e) {
+      _error = 'Nie udało się pobrać regionu: $e';
+      return false;
+    } finally {
+      _progress = null;
+      notifyListeners();
+    }
+  }
+
+  /// Pobranie jednego pliku z wznowieniem. Plik rośnie jako `*.part`
+  /// i dopiero kompletny jedzie na miejsce docelowe — inaczej przerwane
+  /// pobieranie zostawiłoby ucięte kafle wyglądające na gotowe.
+  Future<void> _fetch({
+    required RegionFile file,
+    required File target,
+    required String regionId,
+    required int? total,
+    required int receivedBefore,
+  }) async {
+    final part = File('${target.path}.part');
+    var offset = await part.exists() ? await part.length() : 0;
+    // Ogon dłuższy niż cały plik znaczy, że po drugiej stronie zmieniły
+    // się dane. Zaczynamy od zera zamiast sklejać dwie różne wersje.
+    if (file.sizeBytes > 0 && offset >= file.sizeBytes) {
+      await part.delete();
+      offset = 0;
+    }
+
+    var reply = await _downloader.get(file.url, offset: offset);
+    if (offset > 0 && !reply.isPartial) {
+      // Serwer zignorował Range (albo plik się zmienił) — zaczynamy od nowa.
+      if (await part.exists()) await part.delete();
+      offset = 0;
+      if (!reply.ok) reply = await _downloader.get(file.url);
+    }
+    if (!reply.ok) {
+      throw HttpException('serwer odpowiedział ${reply.statusCode}', uri: file.url);
+    }
+
+    final sink = part.openWrite(mode: offset > 0 ? FileMode.append : FileMode.write);
+    var received = offset;
+    try {
+      await for (final chunk in reply.stream) {
+        if (_cancelled) break;
+        sink.add(chunk);
+        received += chunk.length;
+        _progress = DownloadProgress(
+          regionId: regionId,
+          received: receivedBefore + received,
+          total: total,
+        );
+        notifyListeners();
+      }
+    } finally {
+      await sink.flush();
+      await sink.close();
+    }
+    if (_cancelled) return;
+
+    if (file.sizeBytes > 0 && await part.length() != file.sizeBytes) {
+      throw const FileSystemException(
+          'pobrany plik ma inny rozmiar niż zapowiadał katalog');
+    }
+    if (await target.exists()) await target.delete();
+    await part.rename(target.path);
+  }
+
+  /// Przerywa pobieranie. Kawałek zostaje na dysku — „Wznów” dociągnie
+  /// resztę zamiast zaczynać 2 GB od nowa.
+  void cancel() {
+    if (!busy) return;
+    _cancelled = true;
+  }
+
+  Future<void> remove(String regionId) async {
+    _installed.remove(regionId);
+    final dir = Directory('${directory.path}/$regionId');
+    if (await dir.exists()) await dir.delete(recursive: true);
+    await _saveManifest();
+    notifyListeners();
+  }
+
+  bool isInstalled(String regionId) => _installed.containsKey(regionId);
+
+  InstalledRegion? operator [](String regionId) => _installed[regionId];
+
+  Future<void> _saveManifest() async {
+    await directory.create(recursive: true);
+    final file = File('${directory.path}/$_manifest');
+    await file.writeAsString(jsonEncode({
+      'regions': [
+        for (final entry in _installed.values)
+          {
+            'id': entry.region.id,
+            'name': entry.region.name,
+            'bounds': {
+              'min_lat': entry.region.bounds.minLat,
+              'min_lon': entry.region.bounds.minLon,
+              'max_lat': entry.region.bounds.maxLat,
+              'max_lon': entry.region.bounds.maxLon,
+            },
+            'data_built': entry.region.dataBuilt,
+            'bytes': entry.bytes,
+            'paths': entry.paths,
+          },
+      ],
+    }));
+  }
+
+  static InstalledRegion? _entryFromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id'] as String?;
+    final bounds = raw['bounds'];
+    if (id == null || bounds is! Map) return null;
+    final minLat = (bounds['min_lat'] as num?)?.toDouble();
+    final minLon = (bounds['min_lon'] as num?)?.toDouble();
+    final maxLat = (bounds['max_lat'] as num?)?.toDouble();
+    final maxLon = (bounds['max_lon'] as num?)?.toDouble();
+    if (minLat == null || minLon == null || maxLat == null || maxLon == null) {
+      return null;
+    }
+    final paths = <String, String>{
+      if (raw['paths'] is Map)
+        for (final e in (raw['paths'] as Map).entries) '${e.key}': '${e.value}',
+    };
+    return InstalledRegion(
+      region: OfflineRegion(
+        id: id,
+        name: raw['name'] as String? ?? id,
+        bounds: BBox(minLat, minLon, maxLat, maxLon),
+        sizeBytes: (raw['bytes'] as num?)?.toInt(),
+        dataBuilt: raw['data_built'] as String?,
+      ),
+      paths: paths,
+      bytes: (raw['bytes'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  @override
+  void dispose() {
+    _downloader.close();
+    super.dispose();
+  }
+}

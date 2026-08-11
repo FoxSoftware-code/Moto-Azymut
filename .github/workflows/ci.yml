@@ -1,0 +1,160 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  profiles:
+    name: Profile tras
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # Kontrola strukturalna + zgodnosc uzytych encoded values
+      # z tym, co serwer faktycznie importuje.
+      - name: Walidator profili
+        run: python3 scripts/validate_profiles.py
+
+      - name: JSON Schema
+        run: |
+          pip install --quiet check-jsonschema
+          check-jsonschema --schemafile schemas/profile.schema.json profiles/*.json
+
+  scripts:
+    name: Skrypty pipeline'u
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Zaleznosci
+        run: pip install --quiet -r scripts/requirements.txt ruff
+
+      - name: Lint
+        run: ruff check scripts/
+
+      - name: Testy jednostkowe
+        run: python3 -m unittest discover -s tests -v
+
+      - name: shellcheck
+        run: shellcheck scripts/build-data.sh
+
+      # Konczy sie na tym, ze skrypt naprawde przemiela maly region.
+      # Andora: gorzysta, 3 MB, caly pipeline schodzi w kilkanascie sekund.
+      - name: Smoke test na realnych danych OSM
+        run: |
+          curl -fsSL -o /tmp/andorra.osm.pbf \
+            https://download.geofabrik.de/europe/andorra-latest.osm.pbf
+          python3 scripts/curvature_index.py \
+            --input /tmp/andorra.osm.pbf --output /tmp/curvy.sqlite
+          python3 scripts/poi_to_sqlite.py \
+            --input /tmp/andorra.osm.pbf --output /tmp/poi.sqlite
+          python3 - <<'EOF'
+          import sqlite3, sys
+          for db, table, minimum in (("/tmp/curvy.sqlite", "corridors", 50),
+                                     ("/tmp/poi.sqlite", "poi", 200)):
+              n = sqlite3.connect(db).execute("select count(*) from %s" % table).fetchone()[0]
+              print(db, n)
+              if n < minimum:
+                  sys.exit("za malo rekordow w %s: %d" % (db, n))
+          EOF
+
+  core:
+    name: Rdzeń Dart
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+
+      - name: Zależności
+        working-directory: packages/moto_core
+        run: dart pub get
+
+      - name: Analiza
+        working-directory: packages/moto_core
+        run: dart analyze --fatal-infos
+
+      # Testy czytają profile z ../../profiles - to ten sam plik,
+      # który dostaje serwer, więc kalibracja nie rozjedzie się z kodem.
+      - name: Testy
+        working-directory: packages/moto_core
+        run: dart test
+
+  app:
+    name: Aplikacja Flutter
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      # Assety profili są kopią katalogu profiles/ (Flutter nie pakuje
+      # plików spoza pakietu). Rozjazd jest błędem, nie drobiazgiem.
+      - name: Assety profili zgodne ze źródłem
+        run: |
+          ./scripts/sync_profile_assets.sh
+          git diff --exit-code app/assets/profiles/ || {
+            echo "Assety profili rozjechały się z profiles/ — odpal scripts/sync_profile_assets.sh"
+            exit 1
+          }
+
+      - name: Zależności
+        working-directory: app
+        run: flutter pub get
+
+      - name: Analiza
+        working-directory: app
+        run: flutter analyze
+
+      - name: Testy
+        working-directory: app
+        run: flutter test
+
+  server:
+    name: Stos serwerowy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: docker compose config
+        working-directory: server
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+          docker compose --profile ai --profile full config --quiet
+
+      - name: Caddyfile
+        run: |
+          docker run --rm -v "$PWD/server:/w" -w /w caddy:2-alpine \
+            caddy validate --config Caddyfile --adapter caddyfile
+
+      # Persystencja MQTT jest wylaczona swiadomie (RODO + decyzja
+      # produktowa). Gdyby ktos ja przypadkiem wlaczyl, CI ma krzyknac.
+      - name: Mosquitto bez persystencji
+        run: |
+          grep -qE '^persistence false' server/mosquitto.conf
+          ! grep -qE '^persistence true' server/mosquitto.conf
+
+  licenses:
+    name: Licencje
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pliki licencji na miejscu
+        run: |
+          test -f LICENSE
+          for d in profiles scripts schemas; do
+            test -f "$d/LICENSE" || { echo "brak $d/LICENSE (Apache-2.0)"; exit 1; }
+          done
+          grep -q "GNU GENERAL PUBLIC LICENSE" LICENSE
+          grep -q "Apache License" profiles/LICENSE

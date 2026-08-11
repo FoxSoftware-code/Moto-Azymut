@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# Pipeline danych. Odpalany recznie lub z crona (raz w miesiacu).
+# Wymaga: curl, java 21+, docker (opcjonalnie), osmium-tool, python3 + pyosmium
+#          (pip install -r requirements.txt)
+# Opcjonalnie: tippecanoe - kafle "mapy kretosci"
+set -euo pipefail
+
+REGION="${REGION:-europe/poland}"
+NAME="$(basename "$REGION")"
+DATA_DIR="${DATA_DIR:-$(pwd)/../server/data}"
+# Katalog metadanych instancji: instance.json, hazards.geojson, regions.json.
+# To on jest montowany w Caddym jako /srv/meta.
+META_DIR="${META_DIR:-$(cd "$(dirname "$0")/../server/meta" && pwd)}"
+PLANETILER_VER="0.8.3"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+
+command -v curl >/dev/null || { echo "brak curl"; exit 1; }
+command -v osmium >/dev/null || { echo "brak osmium-tool (brew install osmium-tool)"; exit 1; }
+python3 -c "import osmium" 2>/dev/null || {
+  echo "brak pyosmium: pip install -r $HERE/requirements.txt"; exit 1; }
+
+mkdir -p "$DATA_DIR"/{tiles,graph}
+cd "$DATA_DIR"
+
+# --- 1. Surowe dane OSM ------------------------------------------------------
+echo "==> Pobieram $REGION z Geofabrik"
+# -z: serwer odda 304 i nie zassiemy 2 GB drugi raz tego samego dnia.
+curl -fL --progress-bar -o "${NAME}-latest.osm.pbf" \
+  ${SKIP_FRESH:+-z "${NAME}-latest.osm.pbf"} \
+  "https://download.geofabrik.de/${REGION}-latest.osm.pbf"
+
+# --- 2. Kafle wektorowe (PMTiles) -------------------------------------------
+echo "==> Generuje PMTiles (Planetiler)"
+[ -f planetiler.jar ] || curl -fL -o planetiler.jar \
+  "https://github.com/onthegomap/planetiler/releases/download/v${PLANETILER_VER}/planetiler.jar"
+
+java -Xmx4g -jar planetiler.jar \
+  --osm-path="${NAME}-latest.osm.pbf" \
+  --output="tiles/${NAME}.pmtiles" \
+  --force \
+  --download
+
+# --- 3. Graf GraphHoppera ----------------------------------------------------
+# Buduje sie sam przy pierwszym starcie kontenera, ale mozna wymusic:
+echo "==> Graf GH zbuduje sie przy starcie kontenera (tryb flexible)"
+echo "    Pamietaj: BEZ contraction hierarchies - inaczej custom models nie dzialaja."
+
+# --- 4. Korytarze krete ------------------------------------------------------
+# Wyciaga z OSM odcinki o niskiej sinuosity i zapisuje do SQLite z R-tree.
+# Sluzy generatorowi petli ORAZ warstwie wizualnej "mapa kretosci".
+echo "==> Licze korytarze krete"
+python3 "$HERE/curvature_index.py" \
+  --input "${NAME}-latest.osm.pbf" \
+  --output "curvy_corridors_${NAME}.sqlite" \
+  --max-sinuosity 0.92 \
+  --min-length 300 \
+  --geojson "curvy_${NAME}.geojsonl"
+
+# Ta sama baza w drugiej postaci: kafle warstwy wizualnej "mapa kretosci".
+# Tippecanoe jest opcjonalne - bez niego dziala wszystko poza ta warstwa.
+if command -v tippecanoe >/dev/null; then
+  echo "==> Kafle mapy kretosci"
+  tippecanoe -o "tiles/curvy.pmtiles" --force \
+    -Z6 -z14 --drop-densest-as-needed \
+    -l curvy "curvy_${NAME}.geojsonl"
+else
+  echo "    (brak tippecanoe - pomijam kafle mapy kretosci)"
+fi
+
+# --- 5. POI do trybu AI offline ---------------------------------------------
+echo "==> Eksportuje POI"
+# -r jest konieczne: bez referencji POI zapisane jako way (zamki, muzea)
+# nie maja wspolrzednych i wypadaja z bazy.
+osmium tags-filter -r "${NAME}-latest.osm.pbf" \
+  nwr/historic=castle,ruins,monument \
+  nwr/tourism=viewpoint,attraction,museum,artwork \
+  nwr/natural=peak,waterfall \
+  nwr/amenity=fuel \
+  -o "poi_${NAME}.osm.pbf" --overwrite
+
+python3 "$HERE/poi_to_sqlite.py" \
+  --input "poi_${NAME}.osm.pbf" \
+  --output "poi_${NAME}.sqlite"
+
+# --- 6. Warstwa ostrzezen ----------------------------------------------------
+# Fotoradary i miejsca podwyzszonego ryzyka. Zrodla: OSM (ODbL) oraz - dla
+# Polski - otwarty wykaz GITD/CANARD (CC0). Komercyjne bazy (SCDB, Blitzer)
+# sa wykluczone licencja, patrz naglowek hazards.py.
+# Wynik laduje obok instance.json (patrz META_DIR na gorze).
+echo "==> Buduje warstwe ostrzezen"
+CANARD_FLAG=""
+case "$REGION" in
+  *poland*) CANARD_FLAG="--fetch-canard" ;;
+esac
+# HAZARD_KINDS=all dolozy m.in. przejazdy kolejowe - w skali kraju jest ich
+# kilkadziesiat tysiecy i zdominowalyby warstwe, stad domyslnie ich nie ma.
+python3 "$HERE/hazards.py" \
+  --input "${NAME}-latest.osm.pbf" \
+  ${CANARD_FLAG} \
+  ${HAZARD_KINDS:+--kinds "$HAZARD_KINDS"} \
+  --output "$META_DIR/hazards.geojson" || echo "    (warstwa ostrzezen pominieta)"
+
+# --- 7. Katalog regionow do pobrania -----------------------------------------
+# Aplikacja pyta /regions.json, co da sie sciagnac na czas jazdy bez zasiegu.
+# Zakres kazdego regionu czytamy z naglowka PMTiles, wiec katalog nie moze
+# sie rozjechac z tym, co instancja naprawde serwuje.
+echo "==> Buduje katalog regionow"
+python3 "$HERE/regions_index.py" \
+  --tiles "$DATA_DIR/tiles" \
+  --output "$META_DIR/regions.json" \
+  --data-built "$(date +%F)" \
+  ${REGION_LABEL:+--label "$NAME=$REGION_LABEL"}
+
+# --- 8. Stempel dla klienta --------------------------------------------------
+# Aplikacja pyta /instance.json i pokazuje date danych. Bez tego uzytkownik
+# nie wie, czy jedzie po mapie sprzed roku.
+META="$META_DIR/instance.json"
+if [ -f "$META" ]; then
+  python3 - "$META" "$NAME" "$DATA_DIR/tiles" "$DATA_DIR" <<'EOF'
+import json, sys, datetime
+path, name, tiles_dir, data_dir = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+with open(path) as f:
+    m = json.load(f)
+m["region"] = name
+m["data_built"] = datetime.date.today().isoformat()
+m["endpoints"]["tiles"] = "/tiles/%s.pmtiles" % name
+# Mapa kretosci jest opcjonalna: powstaje tylko z tippecanoe. Klient pyta
+# o zdolnosc, wiec instancja bez tych kafli po prostu nie pokazuje
+# przelacznika - zamiast rysowac pusta warstwe.
+import os.path
+has_curvy = os.path.exists(os.path.join(tiles_dir, "curvy.pmtiles"))
+m["capabilities"]["curvy_map"] = has_curvy
+m["endpoints"]["curvy"] = "/tiles/curvy.pmtiles"
+# Baza korytarzy: generator petli snapuje do niej punkty okregu. Uslugi
+# `corridors` z compose nie ma sensu oglaszac, gdy plik nie powstal.
+has_corridors = os.path.exists(
+    os.path.join(data_dir, "curvy_corridors_%s.sqlite" % name))
+m["capabilities"]["corridors"] = has_corridors
+m["endpoints"]["corridors"] = "/corridors"
+# Katalog regionow offline. Pusty katalog to brak zdolnosci - lepiej, zeby
+# aplikacja nie pokazywala ekranu pobierania, niz zeby pokazala pusta liste.
+regions_path = os.path.join(os.path.dirname(path), "regions.json")
+regions = []
+if os.path.exists(regions_path):
+    with open(regions_path) as rf:
+        regions = json.load(rf).get("regions", [])
+m["capabilities"]["offline_regions"] = bool(regions)
+m["endpoints"]["regions"] = "/regions.json"
+# Ostrzezenia sa opcjonalne: gdy pliku nie ma, klient ma o tym wiedziec
+# wprost, zamiast dostawac 404 w trakcie jazdy.
+has_hazards = os.path.exists(os.path.join(os.path.dirname(path), "hazards.geojson"))
+m["capabilities"]["hazards"] = has_hazards
+m["endpoints"]["hazards"] = "/hazards.geojson"
+# Baza POI: zrodlo wspolrzednych dla warstwy AI. Bez niej planowanie
+# zdaniem jest wylaczone w aplikacji - model nie ma z czego ulozyc trasy,
+# a wspolrzednych nie wolno mu wymyslac.
+has_poi = os.path.exists(os.path.join(data_dir, "poi_%s.sqlite" % name))
+m["capabilities"]["poi"] = has_poi
+m["endpoints"]["poi"] = "/poi"
+m["endpoints"].setdefault("ai", "/ai")
+with open(path, "w") as f:
+    json.dump(m, f, indent=2, ensure_ascii=False)
+    f.write("\n")
+EOF
+  echo "==> instance.json zaktualizowany"
+fi
+
+echo "==> Gotowe. Artefakty w $DATA_DIR"
+du -sh "$DATA_DIR"/* 2>/dev/null || true

@@ -1,0 +1,40 @@
+{
+  "name": "moto-router (swietokrzyskie, lokalnie)",
+  "api_version": 1,
+  "region": "swietokrzyskie",
+  "data_built": "2026-08-11",
+  "attribution": "© OpenStreetMap contributors, ODbL",
+  "capabilities": {
+    "routing": true,
+    "round_trip": true,
+    "tiles": true,
+    "elevation": true,
+    "curvy_map": false,
+    "corridors": false,
+    "offline_regions": false,
+    "group_ride": true,
+    "geocoding": false,
+    "ai": false,
+    "poi": false,
+    "hazards": true
+  },
+  "endpoints": {
+    "route": "/route",
+    "tiles": "/tiles/swietokrzyskie.pmtiles",
+    "curvy": "/tiles/curvy.pmtiles",
+    "corridors": "/corridors",
+    "regions": "/regions.json",
+    "geocode": "/geocode",
+    "mqtt_ws": "ws://localhost:9001",
+    "hazards": "/hazards.geojson",
+    "ai": "/ai",
+    "poi": "/poi"
+  },
+  "profiles": [
+    "direct",
+    "backroads",
+    "curvy",
+    "curvy_hills",
+    "gravel"
+  ]
+}

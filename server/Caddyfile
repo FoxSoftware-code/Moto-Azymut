@@ -1,0 +1,111 @@
+# Jedyny publiczny wjazd do instancji.
+#
+# GraphHopper i reszta nasluchuja tylko na 127.0.0.1 (patrz docker-compose.yml).
+# Telefon nie gada z nimi bezposrednio - wszystko idzie tedy. Dzieki temu
+# w aplikacji ustawiasz JEDEN adres instancji, a nie cztery porty.
+
+{
+	admin off
+	auto_https off
+}
+
+:8080 {
+	encode zstd gzip
+
+	# --- Kafle wektorowe ---------------------------------------------------
+	# PMTiles czytane przez klienta HTTP Range - zaden tileserver nie jest
+	# potrzebny, ale Range MUSI dzialac i nie wolno tego kompresowac.
+	handle_path /tiles/* {
+		root * /srv/tiles
+		header {
+			Access-Control-Allow-Origin "*"
+			Access-Control-Allow-Headers "Range"
+			Access-Control-Expose-Headers "Content-Length, Content-Range, ETag"
+			Cache-Control "public, max-age=86400"
+		}
+		file_server {
+			precompressed
+		}
+	}
+
+	# --- Routing -----------------------------------------------------------
+	handle /route* {
+		reverse_proxy graphhopper:8989
+	}
+	handle /navigate* {
+		reverse_proxy graphhopper:8989
+	}
+	handle /isochrone* {
+		reverse_proxy graphhopper:8989
+	}
+	handle /spt* {
+		reverse_proxy graphhopper:8989
+	}
+	handle /info* {
+		reverse_proxy graphhopper:8989
+	}
+
+	# --- Krete korytarze ---------------------------------------------------
+	# Zapytanie "krete drogi w promieniu R od punktu" dla generatora petli.
+	# Osobna zdolnosc (`corridors`), bo instancja moze nie miec bazy -
+	# wtedy petle nadal dzialaja, tylko gorzej, i klient o tym wie.
+	handle /corridors* {
+		reverse_proxy corridors:8081
+	}
+
+	# --- POI (profil "ai") -------------------------------------------------
+	# Kandydaci na punkty trasy dla warstwy AI. Wspolrzedne pochodza stad,
+	# nigdy z modelu jezykowego.
+	handle /poi* {
+		reverse_proxy poi:8082
+	}
+
+	# --- Warstwa AI (profil "ai") ------------------------------------------
+	# Zgodny z OpenAI endpoint z litellm. Klucz zostaje po stronie
+	# instancji - telefon nie musi go znac, zeby z tego korzystac.
+	handle_path /ai/* {
+		reverse_proxy ai-proxy:4000
+	}
+
+	# --- Geokoder (profil "full") -----------------------------------------
+	handle /geocode* {
+		reverse_proxy photon:2322
+	}
+
+	# --- Metadane instancji ------------------------------------------------
+	# Aplikacja pyta o to przy dodawaniu instancji: co ta instancja umie,
+	# jaki region, jakie profile. Zadnych twardych zalozen po stronie klienta.
+	handle /instance.json {
+		root * /srv/meta
+		file_server
+		header Content-Type "application/json"
+		header Access-Control-Allow-Origin "*"
+	}
+
+	# --- Katalog regionow offline ------------------------------------------
+	# Co da sie sciagnac na telefon i ile to wazy. Same pliki leca juz
+	# przez /tiles/* - i to tam dziala HTTP Range, czyli wznawianie
+	# przerwanego pobierania 2 GB w polowie drogi.
+	handle /regions.json {
+		root * /srv/meta
+		file_server
+		header Content-Type "application/json"
+		header Access-Control-Allow-Origin "*"
+	}
+
+	# --- Warstwa ostrzezen -------------------------------------------------
+	# Fotoradary i miejsca podwyzszonego ryzyka (OSM ODbL + GITD CC0).
+	# Osobny zasob, bo osobna zdolnosc: instancja w kraju, w ktorym
+	# ostrzeganie o fotoradarach jest zabronione, po prostu go nie wystawia.
+	handle /hazards.geojson {
+		root * /srv/meta
+		file_server
+		header Content-Type "application/geo+json"
+		header Access-Control-Allow-Origin "*"
+		header Cache-Control "public, max-age=86400"
+	}
+
+	handle {
+		respond "moto-router instance. GET /instance.json" 200
+	}
+}

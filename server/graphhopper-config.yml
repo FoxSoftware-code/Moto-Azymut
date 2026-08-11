@@ -1,0 +1,93 @@
+# Konfiguracja GraphHoppera dla moto-router.
+#
+# ZASADA NADRZEDNA: tryb flexible + landmarks, BEZ contraction hierarchies.
+# CH przyspiesza routing, ale zamraza wagi na etapie importu - custom models
+# wysylane per request i algorytm round_trip przestaja dzialac. To nie jest
+# optymalizacja do wlaczenia "pozniej", tylko wybor architektoniczny.
+
+graphhopper:
+
+  datareader.file: /data/poland-latest.osm.pbf
+  graph.location: /data/graph
+
+  # --- Encoded values ------------------------------------------------------
+  # Kazda wartosc uzywana w profiles/*.json MUSI byc tutaj wymieniona,
+  # inaczej GH odrzuci custom model bledem "Cannot find encoded value".
+  graph.encoded_values: |
+    car_access, car_average_speed, road_class, road_class_link, road_environment,
+    road_access, surface, track_type, toll, max_speed, lanes, country,
+    curvature, urban_density, average_slope, max_slope, hike_rating, mtb_rating
+
+  # --- Wysokosc ------------------------------------------------------------
+  # Wymagane dla average_slope / max_slope (profil curvy_hills).
+  # Pierwszy import dociaga kafle SRTM - policz +2-3 GB i dodatkowy czas.
+  graph.elevation.provider: srtm
+  graph.elevation.cache_dir: /data/elevation
+  graph.elevation.dataaccess: MMAP
+  # Wygladzanie: bez tego max_slope lapie szum pomiarowy i premiuje
+  # przypadkowe krawedzie zamiast realnych podjazdow.
+  graph.elevation.edge_smoothing: ramer
+  graph.elevation.edge_smoothing.ramer.max_elevation: 5
+
+  # --- urban_density -------------------------------------------------------
+  # Liczone przy imporcie z gestosci POI/budynkow. Bez tych parametrow
+  # encoded value istnieje, ale jest wszedzie zerowe.
+  graph.urban_density.threads: 4
+  graph.urban_density.residential_radius: 400
+  graph.urban_density.residential_sensitivity: 6000
+  graph.urban_density.city_radius: 1500
+  graph.urban_density.city_sensitivity: 1000
+
+  # --- Profile -------------------------------------------------------------
+  # Jeden profil bazowy. Wlasciwe profile moto (curvy, gravel, ...) sa
+  # doklejane per request jako custom_model - patrz ../profiles/.
+  profiles:
+    - name: moto
+      custom_model:
+        speed:
+          - if: "true"
+            limit_to: "car_average_speed"
+        priority:
+          - if: "!car_access"
+            multiply_by: "0"
+      # Zakazy skretu i zawracania. u_turn_costs w sekundach.
+      turn_costs:
+        vehicle_types: [motorcar, motorcycle]
+        u_turn_costs: 60
+
+  # --- Landmarks -----------------------------------------------------------
+  # Przyspieszaja flexible ~5-10x. Import dluzszy o kilkanascie minut.
+  profiles_lm:
+    - profile: moto
+  prepare.lm.landmarks: 16
+  prepare.lm.threads: 4
+
+  # --- Routing -------------------------------------------------------------
+  routing.non_ch.max_waypoint_distance: 1000000
+  routing.max_visited_nodes: 3000000
+  # Generator petli wola wiele wariantow rownolegle - patrz ARCHITECTURE.md.
+  routing.snap_preventions_default: tunnel, bridge, ferry
+
+  prepare.min_network_size: 200
+  graph.dataaccess.default_type: RAM_STORE
+
+  import.osm.ignored_highways: footway,cycleway,path,pedestrian,steps
+
+# --- Dropwizard -------------------------------------------------------------
+server:
+  application_connectors:
+    - type: http
+      port: 8989
+      bind_host: 0.0.0.0
+  admin_connectors:
+    - type: http
+      port: 8990
+      bind_host: 0.0.0.0
+  request_log:
+    appenders: []
+
+logging:
+  appenders:
+    - type: console
+      threshold: INFO
+      time_zone: Europe/Warsaw

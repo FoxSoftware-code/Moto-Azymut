@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/moto-router/schemas/profile.schema.json",
+  "title": "moto-router route profile",
+  "description": "Podzbior GraphHopper custom model uzywany przez moto-router. Plik z profiles/ jest wysylany jako `custom_model` w zadaniu POST /route przy ch.disable=true.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "_comment": { "type": "string" },
+    "distance_influence": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Ile kosztuje nadlozenie drogi. Nisko (10-20) = zgoda na objazd za zakretami, wysoko (90+) = najkrotsza sensowna trasa."
+    },
+    "priority": { "$ref": "#/$defs/statements" },
+    "speed": { "$ref": "#/$defs/statements" },
+    "areas": {
+      "type": "object",
+      "description": "GeoJSON FeatureCollection z obszarami do uzycia w wyrazeniach (in_<nazwa>)."
+    }
+  },
+  "$defs": {
+    "statements": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/statement" }
+    },
+    "statement": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "if": { "type": "string" },
+        "else_if": { "type": "string" },
+        "else": { "type": ["string", "null"] },
+        "multiply_by": { "type": ["string", "number"] },
+        "limit_to": { "type": ["string", "number"] }
+      },
+      "oneOf": [
+        { "required": ["if"] },
+        { "required": ["else_if"] },
+        { "required": ["else"] }
+      ],
+      "anyOf": [
+        { "required": ["multiply_by"] },
+        { "required": ["limit_to"] }
+      ]
+    }
+  }
+}

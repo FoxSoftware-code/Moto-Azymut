@@ -1,0 +1,9 @@
+{
+  "_comment": "Szybki dojazd. Tryb powrotu do domu / dojazdu w gory.",
+  "distance_influence": 90,
+  "priority": [
+    { "if": "surface == DIRT || surface == GROUND || surface == UNPAVED", "multiply_by": "0.2" },
+    { "if": "road_class == TRACK", "multiply_by": "0.05" },
+    { "if": "road_access == PRIVATE || road_access == NO", "multiply_by": "0" }
+  ]
+}

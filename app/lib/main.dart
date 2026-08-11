@@ -1,0 +1,443 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:moto_core/moto_core.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'src/data/hazards_client.dart';
+import 'src/data/http_transport_impl.dart';
+import 'src/data/incoming_links.dart';
+import 'src/data/instance_config.dart';
+import 'src/data/profile_assets.dart';
+import 'src/data/region_store.dart';
+import 'src/data/regions_client.dart';
+import 'src/data/settings_store.dart';
+import 'src/map/map_style.dart';
+import 'src/planner/planner_model.dart';
+import 'src/planner/planner_page.dart';
+import 'src/settings/ai_page.dart';
+import 'src/settings/instance_page.dart';
+import 'src/settings/regions_page.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final settings = await SettingsStore.open();
+  runApp(MotoRouterApp(settings: settings));
+}
+
+class MotoRouterApp extends StatefulWidget {
+  const MotoRouterApp({
+    super.key,
+    required this.settings,
+    this.incomingLinks = const PlatformIncomingLinks(),
+  });
+
+  final SettingsStore settings;
+
+  /// Trasy przychodzące linkiem (`motorouter://plan#…`). Wstrzykiwane,
+  /// żeby testy nie potrzebowały Androida.
+  final IncomingLinks incomingLinks;
+
+  @override
+  State<MotoRouterApp> createState() => _MotoRouterAppState();
+}
+
+class _MotoRouterAppState extends State<MotoRouterApp> {
+  final HttpClientTransport _transport = HttpClientTransport();
+  late final HazardsClient _hazards = HazardsClient(transport: _transport);
+  late final RegionsClient _regionsClient = RegionsClient(transport: _transport);
+
+  /// Nawigator aplikacji. `context` tego stanu siedzi **nad** [MaterialApp],
+  /// więc `Navigator.of(context)` z tego miejsca nie ma czego znaleźć —
+  /// ekrany pchamy kluczem.
+  final GlobalKey<NavigatorState> _navigator = GlobalKey<NavigatorState>();
+
+  /// Regiony pobrane na telefon. `null`, dopóki nie znamy katalogu danych —
+  /// `path_provider` jest asynchroniczny, a ekran ma wstać od razu.
+  RegionStore? _regions;
+
+  /// Katalog regionów z instancji. Pusty, gdy instancja go nie wystawia.
+  List<RegionListing> _regionCatalog = const [];
+  InstanceConfig? _instance;
+  PlannerModel? _planner;
+  MapStyle? _mapStyle;
+
+  /// Nakładka „mapa krętości”. `null`, gdy instancja jej nie wystawia —
+  /// przełącznik w planerze wtedy w ogóle się nie pojawia, zamiast
+  /// włączać pustą warstwę.
+  MapStyle? _curvyStyle;
+  bool _loadingProfiles = false;
+
+  /// Warstwa ostrzeżeń. Pusta, dopóki się nie wczyta albo gdy instancja
+  /// jej nie ma — planowanie działa tak samo, po prostu bez fotoradarów.
+  List<Hazard> _hazardList = const [];
+
+  /// Kategorie POI, które ta instancja faktycznie ma. Model wybiera z nich,
+  /// zamiast wymyślać własne — wtedy filtr w bazie nie zwraca pustki.
+  List<String> _poiCategories = const [];
+
+  /// Linki idą jednym strumieniem — i ten z uruchomienia, i te dochodzące
+  /// w trakcie. Planer nie musi wiedzieć, którędy trasa przyszła.
+  final StreamController<String> _links = StreamController<String>.broadcast();
+  StreamSubscription<String>? _linkSub;
+
+  /// Link, który przyszedł, zanim planer stanął (brak instancji, wczytywanie
+  /// profili). Czeka zamiast zniknąć — trafienie w link bez skonfigurowanej
+  /// instancji jest typowym pierwszym kontaktem z aplikacją.
+  String? _pendingLink;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_openRegionStore());
+    _linkSub = widget.incomingLinks.links().listen(_onLink);
+    unawaited(_takeInitialLink());
+  }
+
+  Future<void> _takeInitialLink() async {
+    final link = await widget.incomingLinks.takeInitial();
+    if (link != null && mounted) _onLink(link);
+  }
+
+  void _onLink(String link) {
+    if (!_links.hasListener) {
+      _pendingLink = link;
+      return;
+    }
+    _links.add(link);
+  }
+
+  /// Link czekający na planer wchodzi dopiero po klatce — wcześniej ekran
+  /// jeszcze nie zdążył się na strumień zapisać.
+  void _flushPendingLink() {
+    final link = _pendingLink;
+    if (link == null) return;
+    _pendingLink = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _links.hasListener) _links.add(link);
+    });
+  }
+
+  @override
+  void dispose() {
+    _linkSub?.cancel();
+    unawaited(_links.close());
+    _transport.close();
+    _planner?.dispose();
+    _regions?.dispose();
+    super.dispose();
+  }
+
+  /// Sklep regionów siedzi w katalogu wsparcia aplikacji, a nie w cache:
+  /// system czyści cache, kiedy zabraknie miejsca, a 2 GB kafli pobranych
+  /// przed wyjazdem mają przeżyć do wyjazdu.
+  Future<void> _openRegionStore() async {
+    try {
+      final base = await getApplicationSupportDirectory();
+      final store = RegionStore(directory: Directory('${base.path}/regions'));
+      await store.load();
+      if (!mounted) {
+        store.dispose();
+        return;
+      }
+      setState(() => _regions = store);
+      final instance = _instance;
+      if (instance != null) unawaited(_loadTiles(instance));
+    } on Object catch (_) {
+      // Brak dostępu do katalogu = brak trybu offline. Reszta działa.
+    }
+  }
+
+  Future<void> _useInstance(InstanceConfig config) async {
+    setState(() => _loadingProfiles = true);
+    final profiles = await const ProfileAssets().load(only: config.profileIds);
+    await widget.settings.setInstanceUrl(config.baseUrl);
+    // Kategorie POI muszą być **przed** zbudowaniem planera: model dostaje
+    // je w prompcie, a planer trzyma go od chwili powstania.
+    final categories = await _loadPoiCategories(config);
+    if (!mounted) return;
+    setState(() {
+      _instance = config;
+      _mapStyle = null;
+      _curvyStyle = null;
+      _planner?.dispose();
+      _poiCategories = categories;
+      _planner = PlannerModel(
+        routing: config.routing(_transport),
+        profiles: profiles,
+        profileId: widget.settings.profileId,
+        corridors: _corridors(config),
+        tripPlanner: _tripPlanner(config, profiles),
+        tuning: ProfileTuning(
+          curviness: widget.settings.curviness,
+          detourTolerance: widget.settings.detourTolerance,
+        ),
+      );
+      _loadingProfiles = false;
+      _hazardList = const [];
+    });
+    _hazards.clear();
+    unawaited(_loadTiles(config));
+    unawaited(_loadCurvyTiles(config));
+    unawaited(_loadHazards(config));
+    unawaited(_loadRegionCatalog(config));
+  }
+
+  Future<void> _loadRegionCatalog(InstanceConfig config) async {
+    final catalog = await _regionsClient.load(config);
+    if (!mounted) return;
+    setState(() => _regionCatalog = catalog);
+  }
+
+  /// Ścieżka do pobranych kafli wybranego regionu — o ile użytkownik
+  /// jakiś wybrał i plik nadal istnieje.
+  String? _localTiles(String kind) {
+    final id = widget.settings.offlineRegionId;
+    final store = _regions;
+    if (id == null || store == null) return null;
+    final installed = store[id];
+    final path = kind == 'curvy' ? installed?.curvyPath : installed?.tilesPath;
+    if (path == null || !File(path).existsSync()) return null;
+    return path;
+  }
+
+  /// Kafle wczytujemy po starcie planera. Gdyby instancja ich nie miała
+  /// albo plik był niedostępny, planowanie i tak działa — mapa jest wtedy
+  /// bez tła, ale trasa rysuje się normalnie.
+  Future<void> _loadTiles(InstanceConfig config) async {
+    // Pobrany region wygrywa z instancją: po to został pobrany. Ten sam
+    // PmTilesVectorTileProvider czyta plik i adres HTTP, więc offline to
+    // podmiana źródła, a nie druga implementacja warstwy.
+    final local = _localTiles('tiles');
+    final tiles = local ?? config.endpointUri('tiles')?.toString();
+    if (tiles == null || (local == null && !config.can('tiles'))) return;
+    try {
+      final style = await MapStyle.load(tiles);
+      if (!mounted) return;
+      setState(() => _mapStyle = style);
+    } on Object catch (_) {
+      // Cicho, ale nie na ślepo: brak kafli widać na ekranie.
+    }
+  }
+
+  /// Kafle „mapy krętości”. Powstają w osobnym kroku pipeline'u i wymagają
+  /// tippecanoe, więc instancja z pełną mapą wcale nie musi ich mieć —
+  /// stąd osobna zdolność `curvy_map`, a nie założenie z kodu.
+  Future<void> _loadCurvyTiles(InstanceConfig config) async {
+    final local = _localTiles('curvy');
+    final tiles = local ?? config.endpointUri('curvy')?.toString();
+    if (tiles == null || (local == null && !config.can('curvy_map'))) return;
+    try {
+      final style = await MapStyle.loadCurvy(tiles);
+      if (!mounted) return;
+      setState(() => _curvyStyle = style);
+    } on Object catch (_) {
+      // Brak nakładki nie psuje planowania - przełącznik po prostu
+      // zostaje ukryty.
+    }
+  }
+
+  /// Geokoder instancji. `null`, gdy instancja nie deklaruje `geocoding`
+  /// albo nie podaje endpointu — wtedy pasek wyszukiwania mówi o tym wprost.
+  Geocoder? _geocoder(InstanceConfig instance) {
+    if (!instance.can('geocoding')) return null;
+    final endpoint = instance.endpointUri('geocode');
+    if (endpoint == null) return null;
+    return PhotonGeocoder(endpoint: endpoint, transport: _transport);
+  }
+
+  /// Baza krętych korytarzy instancji. `null`, gdy instancja jej nie ma —
+  /// generator pętli działa wtedy dalej, tylko snapuje punkty do surowego
+  /// okręgu, i mówi o tym wprost po policzeniu.
+  CorridorSource? _corridors(InstanceConfig instance) {
+    if (!instance.can('corridors')) return null;
+    final endpoint = instance.endpointUri('corridors');
+    if (endpoint == null) return null;
+    return HttpCorridorSource(endpoint: endpoint, transport: _transport);
+  }
+
+  /// Kategorie POI z instancji (`/poi/categories`).
+  ///
+  /// Pytamy tylko wtedy, gdy warstwa AI jest włączona: to jedno zapytanie
+  /// więcej przy każdym starcie, a bez AI nikt z tej listy nie korzysta.
+  /// Awaria jest cicha — bez podpowiedzi model poda swoje kategorie,
+  /// a baza i tak odsieje te, których nie zna.
+  Future<List<String>> _loadPoiCategories(InstanceConfig config) async {
+    if (!widget.settings.aiEnabled || !config.can('poi')) return const [];
+    final endpoint = config.endpointUri('poi');
+    if (endpoint == null) return const [];
+    try {
+      final reply = await _transport.get(
+        endpoint.replace(path: '${endpoint.path}/categories'),
+      );
+      if (!reply.ok) return const [];
+      final decoded = jsonDecode(reply.body);
+      if (decoded is! Map) return const [];
+      final categories = decoded['categories'];
+      if (categories is! Map) return const [];
+      return [for (final key in categories.keys) '$key'];
+    } on Object catch (_) {
+      return const [];
+    }
+  }
+
+  /// Ustawienia warstwy AI, tak jak je widzi ekran.
+  AiSettings get _ai => AiSettings(
+        enabled: widget.settings.aiEnabled,
+        baseUrl: widget.settings.aiBaseUrl,
+        model: widget.settings.aiModel,
+        apiKey: widget.settings.aiKey,
+      );
+
+  /// Endpoint warstwy AI: własny adres użytkownika, a w jego braku proxy
+  /// instancji. `null`, gdy nie ma ani jednego, ani drugiego.
+  Uri? _aiEndpoint(InstanceConfig config) =>
+      widget.settings.aiBaseUrl ??
+      (config.can('ai') ? config.endpointUri('ai') : null);
+
+  /// Planer „zdaniem”. `null`, gdy warstwa AI jest wyłączona, nie ma
+  /// endpointu albo instancja nie ma bazy POI — bez współrzędnych z OSM
+  /// nie ma z czego układać trasy, a model ich nie dostarczy.
+  TripPlanner? _tripPlanner(InstanceConfig config, List<RouteProfile> profiles) {
+    if (!widget.settings.aiEnabled) return null;
+    final endpoint = _aiEndpoint(config);
+    if (endpoint == null) return null;
+    final poiEndpoint = config.can('poi') ? config.endpointUri('poi') : null;
+    if (poiEndpoint == null) return null;
+    final model = widget.settings.aiModel;
+    return TripPlanner(
+      ai: OpenAiCompatibleProvider(
+        baseUrl: endpoint,
+        transport: _transport,
+        model: model.isEmpty ? 'gpt-4o-mini' : model,
+        apiKey: widget.settings.aiKey,
+        knownProfiles: [for (final p in profiles) p.id],
+        knownCategories: _poiCategories,
+      ),
+      poi: HttpPoiSource(endpoint: poiEndpoint, transport: _transport),
+      routing: config.routing(_transport),
+      profiles: profiles,
+      geocoder: _geocoder(config),
+    );
+  }
+
+  /// Ekran ustawień warstwy AI. Zmiana przeładowuje planer, bo od niej
+  /// zależy, czy „Zdaniem” w ogóle jest w UI.
+  Future<void> _openAi(InstanceConfig instance) async {
+    final navigator = _navigator.currentState;
+    if (navigator == null) return;
+    await navigator.push(MaterialPageRoute<void>(
+      builder: (_) => AiPage(
+        settings: _ai,
+        instanceEndpoint:
+            instance.can('ai') ? instance.endpointUri('ai') : null,
+        instanceName: instance.name,
+        onChanged: (next) async {
+          await widget.settings.setAiEnabled(next.enabled);
+          await widget.settings.setAiBaseUrl(next.baseUrl);
+          await widget.settings.setAiModel(next.model);
+          await widget.settings.setAiKey(next.apiKey);
+        },
+      ),
+    ));
+    if (!mounted) return;
+    await _useInstance(instance);
+  }
+
+  /// Ostrzeżenia lecą po kaflach i po profilach — nic od nich nie zależy
+  /// poza nimi samymi, więc opóźnienie tutaj nie blokuje planowania.
+  Future<void> _loadHazards(InstanceConfig config) async {
+    final hazards = await _hazards.load(config);
+    if (!mounted || hazards.isEmpty) return;
+    setState(() => _hazardList = hazards);
+  }
+
+  /// Ekran regionów offline. Zmiana wybranego regionu przeładowuje kafle —
+  /// inaczej użytkownik zobaczyłby stare źródło aż do restartu aplikacji.
+  Future<void> _openRegions(InstanceConfig instance) async {
+    final store = _regions;
+    if (store == null) return;
+    final navigator = _navigator.currentState;
+    if (navigator == null) return;
+    final before = widget.settings.offlineRegionId;
+    await navigator.push(MaterialPageRoute<void>(
+      builder: (_) => RegionsPage(
+        store: store,
+        available: _regionCatalog,
+        activeRegionId: widget.settings.offlineRegionId,
+        onUseOffline: (id) async {
+          await widget.settings.setOfflineRegionId(id);
+          if (mounted) setState(() {});
+        },
+      ),
+    ));
+    if (!mounted) return;
+    setState(() {});
+    if (widget.settings.offlineRegionId != before) {
+      setState(() {
+        _mapStyle = null;
+        _curvyStyle = null;
+      });
+      unawaited(_loadTiles(instance));
+      unawaited(_loadCurvyTiles(instance));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final instance = _instance;
+    final planner = _planner;
+    if (instance != null && planner != null && !_loadingProfiles) {
+      _flushPendingLink();
+    }
+    return MaterialApp(
+      navigatorKey: _navigator,
+      title: 'moto-router',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        colorSchemeSeed: const Color(0xFF7A4A2B),
+        useMaterial3: true,
+      ),
+      darkTheme: ThemeData(
+        colorSchemeSeed: const Color(0xFF7A4A2B),
+        brightness: Brightness.dark,
+        useMaterial3: true,
+      ),
+      home: _loadingProfiles
+          ? const Scaffold(body: Center(child: CircularProgressIndicator()))
+          : (instance == null || planner == null)
+              ? InstancePage(
+                  transport: _transport,
+                  initialUrl: widget.settings.instanceUrl,
+                  onConnected: _useInstance,
+                )
+              : PlannerPage(
+                  model: planner,
+                  instance: instance,
+                  incomingLinks: _links.stream,
+                  mapStyle: _mapStyle,
+                  curvyStyle: _curvyStyle,
+                  curvyMap: widget.settings.curvyMap,
+                  onCurvyMap: (on) async {
+                    await widget.settings.setCurvyMap(on);
+                    if (mounted) setState(() {});
+                  },
+                  offlineRegions: _regions?.coverage ?? const [],
+                  onOpenRegions:
+                      _regions == null ? null : () => _openRegions(instance),
+                  hazards: _hazardList,
+                  hazardAttribution: _hazards.attribution,
+                  geocoder: _geocoder(instance),
+                  enforcementWarnings: widget.settings.enforcementWarnings,
+                  onEnforcementWarnings: (on) async {
+                    await widget.settings.setEnforcementWarnings(on);
+                    if (mounted) setState(() {});
+                  },
+                  onOpenSettings: () => setState(() => _instance = null),
+                  onOpenAi: () => _openAi(instance),
+                ),
+    );
+  }
+}

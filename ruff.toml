@@ -1,0 +1,16 @@
+# Skrypty pipeline'u maja chodzic na tym, co jest w systemie - takze na
+# starszym Pythonie na serwerze, ktory ktos postawil trzy lata temu.
+# Stad zestaw regul zawezony do bledow i higieny importow, bez modernizacji
+# skladni (UP) i bez przepisywania f-stringow.
+target-version = "py38"
+line-length = 120
+
+[lint]
+select = ["E", "F", "W", "I", "B", "C4"]
+ignore = [
+    "E501",  # dlugosc linii pilnuje formatter, nie linter
+    "B008",
+]
+
+[lint.per-file-ignores]
+"tests/*" = ["E402"]  # sys.path.insert przed importem testowanego modulu
