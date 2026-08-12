@@ -41,6 +41,15 @@ dependencies:
   wakelock_plus: ^1.2.5
   path_provider: ^2.1.0
   share_plus: ^10.0.0
+  # Baza krętych korytarzy na telefonie. Swiadomie NIE sqflite: tabela
+  # corridors_rtree to `VIRTUAL TABLE USING rtree`, a systemowy SQLite
+  # Androida nie gwarantuje SQLITE_ENABLE_RTREE na kazdym ROM-ie od API 24 -
+  # padloby "no such module: rtree" na czyims telefonie, w terenie.
+  # sqlite3_flutter_libs kompiluje amalgamacje ze zrodel przy budowie
+  # pakietu (z R-tree), wiec jest deterministycznie i bez blobow - a ta
+  # sama droga dziala potem na iOS.
+  sqlite3: ^2.4.0
+  sqlite3_flutter_libs: ^0.5.24
 
 dev_dependencies:
   flutter_test:

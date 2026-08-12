@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:moto_core/moto_core.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'src/data/corridor_sources.dart';
 import 'src/data/hazards_client.dart';
 import 'src/data/http_transport_impl.dart';
 import 'src/data/incoming_links.dart';
@@ -53,6 +54,11 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
   /// więc `Navigator.of(context)` z tego miejsca nie ma czego znaleźć —
   /// ekrany pchamy kluczem.
   final GlobalKey<NavigatorState> _navigator = GlobalKey<NavigatorState>();
+
+  /// Korytarze widziane przez planer. Warstwa pośrednia, bo źródło zmienia
+  /// się w trakcie życia planera (przełączony region, dociągnięta baza),
+  /// a przebudowa modelu kasowałaby ułożone punkty trasy.
+  final ActiveCorridorSource _corridorSource = ActiveCorridorSource();
 
   /// Regiony pobrane na telefon. `null`, dopóki nie znamy katalogu danych —
   /// `path_provider` jest asynchroniczny, a ekran ma wstać od razu.
@@ -126,6 +132,7 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
     unawaited(_links.close());
     _transport.close();
     _planner?.dispose();
+    _corridorSource.close();
     _regions?.dispose();
     super.dispose();
   }
@@ -144,6 +151,7 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
       }
       setState(() => _regions = store);
       final instance = _instance;
+      _refreshCorridors(instance);
       if (instance != null) unawaited(_loadTiles(instance));
     } on Object catch (_) {
       // Brak dostępu do katalogu = brak trybu offline. Reszta działa.
@@ -158,6 +166,8 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
     // je w prompcie, a planer trzyma go od chwili powstania.
     final categories = await _loadPoiCategories(config);
     if (!mounted) return;
+    // Przed zbudowaniem planera: model dostaje zrodlo raz i trzyma je do konca.
+    _refreshCorridors(config);
     setState(() {
       _instance = config;
       _mapStyle = null;
@@ -168,7 +178,7 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
         routing: config.routing(_transport),
         profiles: profiles,
         profileId: widget.settings.profileId,
-        corridors: _corridors(config),
+        corridors: _corridorSource,
         tripPlanner: _tripPlanner(config, profiles),
         tuning: ProfileTuning(
           curviness: widget.settings.curviness,
@@ -247,14 +257,19 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
     return PhotonGeocoder(endpoint: endpoint, transport: _transport);
   }
 
-  /// Baza krętych korytarzy instancji. `null`, gdy instancja jej nie ma —
-  /// generator pętli działa wtedy dalej, tylko snapuje punkty do surowego
-  /// okręgu, i mówi o tym wprost po policzeniu.
-  CorridorSource? _corridors(InstanceConfig instance) {
-    if (!instance.can('corridors')) return null;
-    final endpoint = instance.endpointUri('corridors');
-    if (endpoint == null) return null;
-    return HttpCorridorSource(endpoint: endpoint, transport: _transport);
+  /// Przestawia korytarze na właściwe źródło: baza pobrana z regionem, a
+  /// w jej braku instancja. Wołane przy zmianie instancji i przy zmianie
+  /// aktywnego regionu — bez tego drugiego użytkownik dociągnąłby bazę
+  /// i dalej pytał instancję aż do restartu aplikacji.
+  ///
+  /// Generator pętli działa też bez korytarzy, tylko snapuje punkty do
+  /// surowego okręgu, i mówi o tym wprost po policzeniu.
+  void _refreshCorridors(InstanceConfig? instance) {
+    _corridorSource.swap(pickCorridorSource(
+      instance: instance,
+      localPath: localCorridorsPath(_regions, widget.settings.offlineRegionId),
+      transport: _transport,
+    ));
   }
 
   /// Kategorie POI z instancji (`/poi/categories`).
@@ -382,6 +397,9 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
       unawaited(_loadTiles(instance));
       unawaited(_loadCurvyTiles(instance));
     }
+    // Poza samym przelaczeniem regionu doszlo tez pobieranie: uzytkownik
+    // mogl dociagnac baze korytarzy do regionu, ktory juz byl aktywny.
+    _refreshCorridors(instance);
   }
 
   @override

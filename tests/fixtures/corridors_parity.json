@@ -1,0 +1,156 @@
+{
+  "corridors": [
+    {
+      "id": 1,
+      "name": "Przelecz",
+      "road_class": "tertiary",
+      "surface": "asphalt",
+      "length_m": 1800.0,
+      "curvature": 0.71,
+      "mid_lat": 50.9,
+      "mid_lon": 20.7
+    },
+    {
+      "id": 2,
+      "name": "Serpentyny",
+      "road_class": "secondary",
+      "surface": "asphalt",
+      "length_m": 2400.0,
+      "curvature": 0.8,
+      "mid_lat": 50.87,
+      "mid_lon": 20.64
+    },
+    {
+      "id": 3,
+      "name": "Zakrety",
+      "road_class": "tertiary",
+      "surface": "asphalt",
+      "length_m": 1200.0,
+      "curvature": 0.8,
+      "mid_lat": 50.93,
+      "mid_lon": 20.7
+    },
+    {
+      "id": 4,
+      "name": "Szutrowka",
+      "road_class": "track",
+      "surface": "gravel",
+      "length_m": 900.0,
+      "curvature": 0.85,
+      "mid_lat": 50.88,
+      "mid_lon": 20.66
+    },
+    {
+      "id": 5,
+      "name": "Daleka",
+      "road_class": "tertiary",
+      "surface": "asphalt",
+      "length_m": 1500.0,
+      "curvature": 0.6,
+      "mid_lat": 51.2,
+      "mid_lon": 20.63
+    },
+    {
+      "id": 6,
+      "name": "Rog okna",
+      "road_class": "tertiary",
+      "surface": "asphalt",
+      "length_m": 1000.0,
+      "curvature": 0.65,
+      "mid_lat": 50.98,
+      "mid_lon": 20.85
+    },
+    {
+      "id": 7,
+      "name": "Prosta",
+      "road_class": "primary",
+      "surface": "asphalt",
+      "length_m": 3000.0,
+      "curvature": 0.97,
+      "mid_lat": 50.865,
+      "mid_lon": 20.635
+    }
+  ],
+  "cases": [
+    {
+      "query": {
+        "lat": 50.86,
+        "lon": 20.63,
+        "radius_m": 15000,
+        "limit": 5,
+        "max_curvature": 0.92
+      },
+      "ids": [
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "query": {
+        "lat": 50.86,
+        "lon": 20.63,
+        "radius_m": 15000,
+        "limit": 2,
+        "max_curvature": 0.92
+      },
+      "ids": [
+        1,
+        2
+      ]
+    },
+    {
+      "query": {
+        "lat": 50.86,
+        "lon": 20.63,
+        "radius_m": 3000,
+        "limit": 5,
+        "max_curvature": 0.92
+      },
+      "ids": [
+        2
+      ]
+    },
+    {
+      "query": {
+        "lat": 50.86,
+        "lon": 20.63,
+        "radius_m": 15000,
+        "limit": 5,
+        "max_curvature": 0.75
+      },
+      "ids": [
+        1
+      ]
+    },
+    {
+      "query": {
+        "lat": 50.86,
+        "lon": 20.63,
+        "radius_m": 50000,
+        "limit": 100,
+        "max_curvature": 1.0
+      },
+      "ids": [
+        5,
+        6,
+        1,
+        2,
+        3,
+        4,
+        7
+      ]
+    },
+    {
+      "query": {
+        "lat": 50.0,
+        "lon": 19.0,
+        "radius_m": 15000,
+        "limit": 5,
+        "max_curvature": 0.92
+      },
+      "ids": []
+    }
+  ]
+}
