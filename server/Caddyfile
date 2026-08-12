@@ -10,7 +10,13 @@
 }
 
 :8080 {
-	encode zstd gzip
+	# Kompresja omija pliki pobierane po Range (kafle i dane offline).
+	# Skompresowana odpowiedz na `Range: bytes=N-` rozjezdza sie z offsetem,
+	# ktory liczy klient - a to jest dokladnie mechanizm wznawiania
+	# przerwanego pobierania 200 MB grafu. Do tego tar Valhalli czyta sie
+	# przez mmap, wiec musi lezac na dysku rozpakowany.
+	@kompresowalne not path /tiles/* /offline/*
+	encode @kompresowalne zstd gzip
 
 	# --- Kafle wektorowe ---------------------------------------------------
 	# PMTiles czytane przez klienta HTTP Range - zaden tileserver nie jest
@@ -26,6 +32,22 @@
 		file_server {
 			precompressed
 		}
+	}
+
+	# --- Pliki routingu offline --------------------------------------------
+	# Kafle Valhalli (tar z indeksem) i mobilna baza korytarzy. Osobny
+	# katalog od /tiles/*, bo to inne artefakty i inna zdolnosc instancji -
+	# instancja moze serwowac mape, nie serwujac routingu na telefon.
+	# Range jest tu obowiazkowy: graf wojewodztwa to ~100-200 MB.
+	handle_path /offline/* {
+		root * /srv/offline
+		header {
+			Access-Control-Allow-Origin "*"
+			Access-Control-Allow-Headers "Range"
+			Access-Control-Expose-Headers "Content-Length, Content-Range, ETag"
+			Cache-Control "public, max-age=86400"
+		}
+		file_server
 	}
 
 	# --- Routing -----------------------------------------------------------
@@ -83,9 +105,9 @@
 	}
 
 	# --- Katalog regionow offline ------------------------------------------
-	# Co da sie sciagnac na telefon i ile to wazy. Same pliki leca juz
-	# przez /tiles/* - i to tam dziala HTTP Range, czyli wznawianie
-	# przerwanego pobierania 2 GB w polowie drogi.
+	# Co da sie sciagnac na telefon i ile to wazy. Same pliki leca przez
+	# /tiles/* (mapa, kretosc) i /offline/* (kafle routingu, korytarze) -
+	# tam dziala HTTP Range, czyli wznawianie przerwanego pobierania.
 	handle /regions.json {
 		root * /srv/meta
 		file_server

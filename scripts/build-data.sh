@@ -19,7 +19,9 @@ command -v osmium >/dev/null || { echo "brak osmium-tool (brew install osmium-to
 python3 -c "import osmium" 2>/dev/null || {
   echo "brak pyosmium: pip install -r $HERE/requirements.txt"; exit 1; }
 
-mkdir -p "$DATA_DIR"/{tiles,graph}
+# `offline/` to pliki pobierane NA TELEFON: kafle routingu Valhalli i mobilna
+# baza korytarzy. Caddy serwuje ten katalog pod /offline z obsluga Range.
+mkdir -p "$DATA_DIR"/{tiles,graph,offline}
 cd "$DATA_DIR"
 
 # --- 1. Surowe dane OSM ------------------------------------------------------
@@ -67,6 +69,17 @@ else
   echo "    (brak tippecanoe - pomijam kafle mapy kretosci)"
 fi
 
+# Ta sama baza w wersji na telefon. Roznica to kolumna `geometry` (GeoJSON
+# przebiegu kazdego korytarza): aplikacja snapuje do SRODKA korytarza, a
+# przebieg rysuja kafle PMTiles - wiec na urzadzeniu jest to martwy ciezar.
+echo "==> Mobilna baza korytarzy (bez geometrii)"
+python3 "$HERE/curvature_index.py" \
+  --input "${NAME}-latest.osm.pbf" \
+  --output "offline/curvy_corridors_${NAME}_mobile.sqlite" \
+  --max-sinuosity 0.92 \
+  --min-length 300 \
+  --no-geometry
+
 # --- 5. POI do trybu AI offline ---------------------------------------------
 echo "==> Eksportuje POI"
 # -r jest konieczne: bez referencji POI zapisane jako way (zamki, muzea)
@@ -107,6 +120,7 @@ python3 "$HERE/hazards.py" \
 echo "==> Buduje katalog regionow"
 python3 "$HERE/regions_index.py" \
   --tiles "$DATA_DIR/tiles" \
+  --offline "$DATA_DIR/offline" \
   --output "$META_DIR/regions.json" \
   --data-built "$(date +%F)" \
   ${REGION_LABEL:+--label "$NAME=$REGION_LABEL"}
@@ -137,6 +151,13 @@ has_corridors = os.path.exists(
     os.path.join(data_dir, "curvy_corridors_%s.sqlite" % name))
 m["capabilities"]["corridors"] = has_corridors
 m["endpoints"]["corridors"] = "/corridors"
+# Routing na telefonie. Zdolnosc opisuje INSTANCJE ("mam pliki do pobrania"),
+# a nie aplikacje: o tym, czy trasa policzy sie bez zasiegu, decyduje to, co
+# uzytkownik faktycznie sciagnal. Bez tego ekran regionow nie umialby
+# powiedziec, ze ta instancja w ogole nie wystawia kafli routingu.
+has_graph = os.path.exists(
+    os.path.join(data_dir, "offline", "valhalla_%s.tar" % name))
+m["capabilities"]["offline_routing"] = has_graph
 # Katalog regionow offline. Pusty katalog to brak zdolnosci - lepiej, zeby
 # aplikacja nie pokazywala ekranu pobierania, niz zeby pokazala pusta liste.
 regions_path = os.path.join(os.path.dirname(path), "regions.json")

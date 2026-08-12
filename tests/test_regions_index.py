@@ -144,3 +144,79 @@ class TestEtykieta(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPlikiOffline(unittest.TestCase):
+    """Kafle routingu i mobilna baza korytarzy jako osobne rodzaje plikow."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.tiles = os.path.join(self.dir.name, "tiles")
+        self.offline = os.path.join(self.dir.name, "offline")
+        os.makedirs(self.tiles)
+        os.makedirs(self.offline)
+        pmtiles(os.path.join(self.tiles, "swietokrzyskie.pmtiles"))
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def _write(self, name, size=64):
+        with open(os.path.join(self.offline, name), "wb") as f:
+            f.write(b"x" * size)
+
+    def test_graf_i_korytarze_doklada_sie_do_regionu(self):
+        self._write("valhalla_swietokrzyskie.tar", 512)
+        self._write("curvy_corridors_swietokrzyskie_mobile.sqlite", 128)
+
+        region = build(self.tiles, offline_dir=self.offline)["regions"][0]
+
+        self.assertEqual(
+            [f["kind"] for f in region["files"]], ["tiles", "graph", "corridors"]
+        )
+        graph = [f for f in region["files"] if f["kind"] == "graph"][0]
+        self.assertEqual(graph["url"], "/offline/valhalla_swietokrzyskie.tar")
+        self.assertEqual(graph["size_bytes"], 512)
+        self.assertEqual(
+            region["total_bytes"], sum(f["size_bytes"] for f in region["files"])
+        )
+
+    def test_bez_katalogu_offline_katalog_wyglada_jak_wczesniej(self):
+        region = build(self.tiles)["regions"][0]
+
+        self.assertEqual([f["kind"] for f in region["files"]], ["tiles"])
+
+    def test_brak_pliku_znaczy_brak_zdolnosci_a_nie_blad(self):
+        # Instancja moze miec kafle routingu tylko dla czesci regionow.
+        self._write("valhalla_swietokrzyskie.tar", 512)
+
+        region = build(self.tiles, offline_dir=self.offline)["regions"][0]
+
+        kinds = [f["kind"] for f in region["files"]]
+        self.assertIn("graph", kinds)
+        self.assertNotIn("corridors", kinds)
+
+    def test_plik_offline_cudzego_regionu_nie_wchodzi(self):
+        self._write("valhalla_malopolskie.tar", 512)
+
+        region = build(self.tiles, offline_dir=self.offline)["regions"][0]
+
+        self.assertEqual([f["kind"] for f in region["files"]], ["tiles"])
+
+    def test_region_bez_mapy_nie_trafia_do_katalogu(self):
+        # Zakres bierze sie z naglowka PMTiles. Kafle routingu bez mapy nie
+        # daja bboxa, a zmyslony kazalby aplikacji klamac o pokryciu trasy.
+        self._write("valhalla_malopolskie.tar", 512)
+
+        ids = [r["id"] for r in build(self.tiles, offline_dir=self.offline)["regions"]]
+
+        self.assertEqual(ids, ["swietokrzyskie"])
+
+    def test_wlasny_prefiks_url(self):
+        self._write("valhalla_swietokrzyskie.tar", 512)
+
+        region = build(
+            self.tiles, offline_dir=self.offline, offline_url_prefix="/routing"
+        )["regions"][0]
+
+        graph = [f for f in region["files"] if f["kind"] == "graph"][0]
+        self.assertEqual(graph["url"], "/routing/valhalla_swietokrzyskie.tar")

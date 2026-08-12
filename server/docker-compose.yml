@@ -41,6 +41,7 @@ services:
       - graphhopper
     volumes:
       - ./data/tiles:/srv/tiles:ro
+      - ./data/offline:/srv/offline:ro
       - ./meta:/srv/meta:ro
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

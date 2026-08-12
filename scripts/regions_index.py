@@ -33,6 +33,14 @@ MAGIC = b"PMTiles"
 # tego samego. Nazwa jest stala, bo tippecanoe dostaje -o tiles/curvy.pmtiles.
 CURVY_NAME = "curvy.pmtiles"
 
+# Pliki, ktore daja regionowi zdolnosci bez zasiegu poza sama mapa. Wzorzec
+# dostaje id regionu; brak pliku po prostu znaczy, ze instancja tej zdolnosci
+# dla tego regionu nie wystawia.
+OFFLINE_KINDS = (
+    ("graph", "valhalla_%s.tar"),
+    ("corridors", "curvy_corridors_%s_mobile.sqlite"),
+)
+
 
 class NotPmTiles(Exception):
     pass
@@ -68,7 +76,20 @@ def label(region_id):
     return text[:1].upper() + text[1:] if text else region_id
 
 
-def build(tiles_dir, url_prefix="/tiles", data_built=None, labels=None):
+def build(
+    tiles_dir,
+    url_prefix="/tiles",
+    data_built=None,
+    labels=None,
+    offline_dir=None,
+    offline_url_prefix="/offline",
+):
+    """Katalog regionow z naglowkow PMTiles.
+
+    Zakres regionu czytamy WYLACZNIE z naglowka PMTiles - dlatego region bez
+    mapy nie trafia do katalogu, choćby mial kafle routingu. Zmyslony bbox
+    kazalby aplikacji twierdzic, ze trasa miesci sie w pobranych danych.
+    """
     labels = labels or {}
     regions = []
     curvy_path = os.path.join(tiles_dir, CURVY_NAME)
@@ -103,6 +124,22 @@ def build(tiles_dir, url_prefix="/tiles", data_built=None, labels=None):
         if curvy is not None:
             files.append(dict(curvy))
 
+        # Kafle routingu i baza korytarzy sa per region i nazywaja sie po jego
+        # id, wiec dokladamy je tylko tam, gdzie faktycznie leza na dysku.
+        if offline_dir:
+            for kind, pattern in OFFLINE_KINDS:
+                fname = pattern % region_id
+                fpath = os.path.join(offline_dir, fname)
+                if not os.path.exists(fpath):
+                    continue
+                files.append(
+                    {
+                        "kind": kind,
+                        "url": "%s/%s" % (offline_url_prefix, fname),
+                        "size_bytes": os.path.getsize(fpath),
+                    }
+                )
+
         regions.append(
             {
                 "id": region_id,
@@ -127,6 +164,14 @@ def main(argv=None):
     ap.add_argument("--url-prefix", default="/tiles", help="prefiks URL kafli")
     ap.add_argument("--data-built", help="data przebudowy danych (YYYY-MM-DD)")
     ap.add_argument(
+        "--offline",
+        help="katalog z kaflami routingu i mobilnymi bazami korytarzy",
+    )
+    ap.add_argument(
+        "--url-prefix-offline", default="/offline",
+        help="prefiks URL plikow routingu offline",
+    )
+    ap.add_argument(
         "--label",
         action="append",
         default=[],
@@ -150,6 +195,8 @@ def main(argv=None):
         url_prefix=opts.url_prefix,
         data_built=opts.data_built,
         labels=labels,
+        offline_dir=opts.offline,
+        offline_url_prefix=opts.url_prefix_offline,
     )
     with open(opts.output, "w") as f:
         json.dump(index, f, indent=2, ensure_ascii=False)

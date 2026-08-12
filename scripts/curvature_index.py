@@ -221,6 +221,10 @@ def main():
     ap.add_argument("--window", type=float, default=250, help="dlugosc okna pomiarowego w metrach")
     ap.add_argument("--include-major", action="store_true", help="dorzuc motorway/trunk")
     ap.add_argument("--geojson", help="opcjonalnie: zrzuc tez GeoJSONL (do kafli 'mapy kretosci')")
+    ap.add_argument(
+        "--no-geometry", action="store_true",
+        help="nie zapisuj kolumny geometry (baza mobilna; telefon uzywa tylko srodka korytarza)",
+    )
     ap.add_argument("--index", default="flex_mem",
                     help="indeks lokalizacji pyosmium (flex_mem | sparse_file_array,plik)")
     opts = ap.parse_args()
@@ -264,10 +268,15 @@ def main():
             {"type": "LineString", "coordinates": [[round(p[1], 6), round(p[0], 6)] for p in pts]},
             separators=(",", ":"),
         )
+        # Baza mobilna nie potrzebuje przebiegu korytarza: aplikacja snapuje do
+        # jego SRODKA (mid_lat/mid_lon), a warstwe wizualna rysuja kafle PMTiles.
+        # Kolumna zostaje w schemacie (NOT NULL), zeby corridor_server.py i
+        # zapytania dzialaly na obu wersjach bazy bez rozgalezien.
         batch.append(
             (
                 cid, rec["way_id"], rec["name"], rec["ref"], rec["road_class"], rec["surface"],
-                rec["length_m"], rec["curvature"], rec["beeline_ratio"], mid[0], mid[1], geom,
+                rec["length_m"], rec["curvature"], rec["beeline_ratio"], mid[0], mid[1],
+                "" if opts.no_geometry else geom,
             )
         )
         rtree_batch.append((cid, min(lons), max(lons), min(lats), max(lats)))
