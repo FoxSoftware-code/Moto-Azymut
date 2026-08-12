@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'geo.dart';
 
 /// Kodowanie polilinii Google/GraphHopper.
@@ -9,9 +11,21 @@ import 'geo.dart';
 class Polyline {
   const Polyline._();
 
-  /// Dekoduje ciąg do listy punktów. [is3d] gdy w odpowiedzi jest wysokość
-  /// (GraphHopper dokłada ją, kiedy graf ma dane elevation).
-  static List<LatLng> decode(String encoded, {bool is3d = false}) {
+  /// Dekoduje ciąg do listy punktów.
+  ///
+  /// [is3d] gdy w odpowiedzi jest wysokość (GraphHopper dokłada ją, kiedy
+  /// graf ma dane elevation).
+  ///
+  /// [precision] to liczba miejsc po przecinku, którą zakodowano wartości.
+  /// GraphHopper używa 5 (domyślnie, jak Google), **Valhalla 6**. Odczytanie
+  /// polilinii Valhalli piątką daje współrzędne dziesięciokrotnie za duże —
+  /// czyli trasę gdzieś na oceanie, a nie oczywisty błąd formatu.
+  static List<LatLng> decode(
+    String encoded, {
+    bool is3d = false,
+    int precision = 5,
+  }) {
+    final scale = math.pow(10, precision).toDouble();
     final points = <LatLng>[];
     var index = 0, lat = 0, lon = 0, ele = 0;
 
@@ -34,7 +48,7 @@ class Polyline {
       lat += readValue();
       lon += readValue();
       if (is3d) ele += readValue();
-      points.add(LatLng(lat / 1e5, lon / 1e5));
+      points.add(LatLng(lat / scale, lon / scale));
     }
     // `ele` czytamy, żeby przesunąć kursor; wysokość trafi do profilu
     // przewyższeń dopiero w fazie 2.

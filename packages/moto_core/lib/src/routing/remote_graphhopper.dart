@@ -230,6 +230,9 @@ class RemoteGraphHopper implements RoutingProvider {
       profileId: profileId,
       instructions: _parseInstructions(path['instructions']),
       majorRoadShare: _majorRoadShare(path['details'], pts),
+      // Trasa z instancji. UI nie musi o tym nic mówić - to jest stan
+      // domyslny - ale bez tego pola nie odroznilby jej od offline'owej.
+      source: const RouteSource(engine: 'graphhopper', offline: false),
     );
   }
 

@@ -42,6 +42,43 @@ class Instruction {
 
 /// Policzona trasa. Geometria pochodzi wyłącznie z silnika routingu —
 /// nic w aplikacji nie dorysowuje odcinków „na oko”.
+/// Skąd wzięła się trasa.
+///
+/// Trasa policzona na telefonie **różni się** od tej z instancji i nie da
+/// się tego schować: silnik offline nie zna krętości dróg ani nachyleń,
+/// a zakręty biorą się z bazy korytarzy. Użytkownik ma prawo wiedzieć,
+/// którą wersję ogląda — cicha degradacja jest gorsza od gorszej trasy.
+class RouteSource {
+  const RouteSource({
+    required this.engine,
+    required this.offline,
+    this.corridorNames = const [],
+    this.degradedFrom,
+    this.note,
+  });
+
+  /// `graphhopper` albo `valhalla`.
+  final String engine;
+
+  /// Czy policzono bez sieci.
+  final bool offline;
+
+  /// Kręte korytarze, przez które przewleczono trasę — do zdania
+  /// „przez: Przełęcz Salomona, …”. Puste przy włączonych korytarzach
+  /// znaczy, że baza nic nie znalazła i trasa jest prostsza, niż profil
+  /// obiecuje.
+  final List<String> corridorNames;
+
+  /// Profil, o który poprosił użytkownik, gdy offline musiał zejść do
+  /// innego (`curvy_hills` → `curvy`). `null`, gdy policzono żądanym.
+  final String? degradedFrom;
+
+  /// Zdanie do UI o okolicznościach, np. „instancja nieosiągalna”.
+  final String? note;
+
+  bool get usedCorridors => corridorNames.isNotEmpty;
+}
+
 class Route {
   Route({
     required this.points,
@@ -53,6 +90,7 @@ class Route {
     this.profileId,
     this.description,
     this.majorRoadShare,
+    this.source,
   });
 
   final List<LatLng> points;
@@ -71,6 +109,15 @@ class Route {
   /// (0..1). Liczony z `details.road_class`, gdy silnik je zwrócił —
   /// bez tego generator pętli nie odróżni serpentyn od objazdu DK-ą.
   final double? majorRoadShare;
+
+  /// Czym i w jakich warunkach policzono tę trasę. `null` u starszych
+  /// wywołań — pole jest opcjonalne, żeby nie ruszać istniejących
+  /// konstruktorów ani testów.
+  ///
+  /// To jedyny kanał, którym „liczył to telefon, nie instancja” dociera do
+  /// UI. Bez niego trasa offline byłaby nieodróżnialna od tej z instancji,
+  /// a nie jest — patrz [RouteSource].
+  final RouteSource? source;
 
   BBox get bounds => BBox.of(points);
 
