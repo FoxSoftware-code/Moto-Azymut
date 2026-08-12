@@ -1,9 +1,10 @@
 # Aplikacja (Flutter)
 
 Licencja: **GPL-3.0** (patrz `LICENSE` w korzeniu repo).
-Stan: faza 4 — planer, nawigacja, regiony offline, pętle, planowanie
-zdaniem i podawanie tras linkiem. Trasy liczy instancja; routing bez
-zasięgu to reszta fazy 3.
+Stan: faza 4 zamknięta, faza 3 na ostatniej prostej — planer, nawigacja,
+regiony offline, pętle, planowanie zdaniem, podawanie tras linkiem oraz
+korytarze i cała warstwa Dart routingu bez zasięgu. Brakuje biblioteki
+natywnej silnika.
 
 ## Podział na warstwy
 
@@ -17,9 +18,10 @@ app/lib/src/settings/   podłączanie instancji, regiony offline, warstwa AI
 ```
 
 Reguła, której nie wolno obchodzić: **aplikacja nie woła silnika routingu
-bezpośrednio**. Wszystko idzie przez `RoutingProvider` z rdzenia. To warunek
-dołożenia iOS (`ValhallaFfi`) i offline'u na Androidzie (`EmbeddedGraphHopper`)
-bez przepisywania połowy kodu.
+bezpośrednio**. Wszystko idzie przez `RoutingProvider` z rdzenia. Dzięki
+temu `CompositeRoutingProvider` mógł stanąć między planerem a dwoma
+silnikami (instancja i telefon) bez ruszania planera, i tą samą drogą
+dojdzie iOS.
 
 Podobnie `HttpTransport`: rdzeń nie zna `package:http`, więc jego testy nie
 ruszają sieci i nie potrzebują mocków HTTP.
@@ -70,10 +72,32 @@ CI, a nie niespodzianką na trasie.
 
 ## Co jeszcze nie działa
 
-- **offline routing** — graf na telefonie to reszta fazy 3. Pobrany region
-  daje mapę, nie trasy, i ekran regionów mówi to wprost
-- **korytarze na urządzeniu** — snap punktów pętli do krętych dróg idzie
-  przez instancję (`/corridors`); bez zasięgu pętla wychodzi gorsza
+- **biblioteka natywna silnika offline** — jedyne, czego brakuje do
+  domknięcia fazy 3. Cała warstwa Dart jest gotowa i przetestowana
+  (`ValhallaRoutingProvider`, budowanie zapytania, parser odpowiedzi,
+  tabela manewrów, mapowanie błędów, wybór silnika, UI). Zostaje:
+  - `app/native/valhalla_ffi/` — cztery symbole C nad `valhalla::tyr::actor_t`
+    (`create` / `route` / `free` / `destroy`), Valhalla jako submoduł
+    przypięty SHA, CMake z `ENABLE_SERVICES=OFF`, `ENABLE_HTTP=OFF`,
+    `ENABLE_DATA_TOOLS=OFF` (kafle budujemy na serwerze),
+  - `ValhallaFfiActor implements ValhallaActor` — uchwyt `actor_t` **nie jest
+    bezpieczny wątkowo**, więc powstaje w izolacie roboczej przez
+    `Isolate.spawn` i nigdy jej nie opuszcza; izolata UI dostaje sam string,
+  - krok `valhalla_build_tiles` + `valhalla_build_extract` w `build-data.sh`,
+  - podpięcie w `main.dart`: pole `_offlineRouting` czeka gotowe (dziś `null`,
+    więc kompozyt widzi sam `remote` i zachowuje się jak wcześniej).
 - nawigacja nie była jeszcze uruchomiona **na fizycznym urządzeniu**;
   logika ma testy, kanały w Kotlinie (lokalizacja, linki) nie
 - **jazda w grupie i iOS** — faza 5
+
+## Do sprawdzenia na urządzeniu
+
+Czego `flutter test` nie dotknie, a co decyduje o tym, czy to działa
+w terenie:
+
+- ładowanie `libvalhalla_ffi.so` i czas startu aktora (czytanie indeksu tara)
+- czas pierwszej i kolejnej trasy; pamięć podczas pętli z ośmioma kandydatami
+- trasa Kielce → Bieszczady **w trybie samolotowym**
+- przeliczenie po zjeździe z trasy bez zasięgu
+- kanały Kotlina: lokalizacja (`org.motorouter/location`) i linki
+- czy pobranie 200 MB grafu wznawia się po zerwaniu połączenia

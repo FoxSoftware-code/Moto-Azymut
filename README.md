@@ -10,8 +10,16 @@ do włączenia, pięć profili, dwa suwaki strojenia, pętle w trzech wariantach
 snapowane do krętych dróg, eksport GPX i linkiem, turn-by-turn
 z zapowiedziami po polsku, planowanie językiem naturalnym.
 
-Pobrany region daje mapę offline — **trasy nadal liczy instancja**.
-Routing bez sieci to reszta fazy 3, jedyny dług tej listy.
+Pobrany region daje mapę, kafle routingu i bazę krętych korytarzy —
+każde do pobrania osobno, bo graf waży kilkakrotnie więcej niż reszta.
+Korytarze działają na urządzeniu, więc pętle snapują do krętych dróg
+bez zasięgu. **Zostaje warstwa natywna silnika** (`libvalhalla_ffi.so`) —
+cała logika routingu offline po stronie Darta jest gotowa i przetestowana.
+
+Trasa policzona na telefonie **różni się** od tej z instancji: silnik
+offline nie zna krętości dróg, więc zakręty biorą się z bazy korytarzy.
+Aplikacja mówi to wprost przy każdej takiej trasie, zamiast pozwolić
+odkryć to w Bieszczadach.
 
 ## Dlaczego jeszcze jeden planer
 

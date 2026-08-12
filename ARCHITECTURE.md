@@ -66,12 +66,22 @@ Implementacje (✓ = zrobione):
 | Interfejs | Implementacja | Platforma | Faza |
 |---|---|---|---|
 | RoutingProvider | `RemoteGraphHopper` ✓ | wszystkie | 1 |
-| RoutingProvider | `EmbeddedGraphHopper` (MethodChannel) | Android | 3 |
-| RoutingProvider | `ValhallaFfi` | iOS | 5 |
+| RoutingProvider | `ValhallaRoutingProvider` ✓ (warstwa Dart) | wszystkie | 3 |
+| RoutingProvider | `CompositeRoutingProvider` ✓ (wybór silnika) | wszystkie | 3 |
+| ValhallaActor | `ValhallaFfiActor` (`dart:ffi`) | Android, potem iOS | 3 / 5 |
+| CorridorSource | `HttpCorridorSource` ✓ (instancja `/corridors`) | wszystkie | 3 |
+| CorridorSource | `SqliteCorridorSource` ✓ (baza na telefonie) | wszystkie | 3 |
 | AiProvider | `OpenAiCompatibleProvider` ✓ | wszystkie | 4 |
 | AiProvider | `NoopAiProvider` ✓ | wszystkie | 1 |
 | TileProvider | PMTiles przez `vector_map_tiles_pmtiles` ✓ | wszystkie | 1 / 2 |
 | PoiSource | `HttpPoiSource` ✓ (instancja `/poi`) | wszystkie | 4 |
+
+**`EmbeddedGraphHopper` wypadł z planu.** GraphHopper kompiluje custom
+modele Janinem — generuje bytecode JVM i ładuje go klasą w locie. Android
+tego nie zrobi (ART nie ładuje bytecode'u JVM w runtime), więc wbudowany
+GraphHopper nie zjadłby ani jednego pliku z `profiles/`, czyli rdzenia
+tego produktu. Zamiast dwóch silników wbudowanych (GH na Androida,
+Valhalla na iOS) jest jeden na obie platformy — patrz „Routing offline”.
 
 Jedna implementacja kafli obsługuje oba przypadki: `PmTilesVectorTileProvider`
 przyjmuje adres HTTP **albo** ścieżkę w systemie plików, więc offline to
@@ -100,6 +110,120 @@ nie wystarczy — trzeba ją zestawiać z `distance_influence` (niski = zgoda
 na nadłożenie drogi). W UI dwa suwaki: *agresywność krętości* i
 *akceptowane nadłożenie*.
 
+## Routing offline
+
+Silnikiem na telefonie jest **Valhalla** (C++, MIT), wołana przez
+`dart:ffi`. Jedna implementacja na Androida i iOS, zamiast dwóch osobnych.
+
+Powody wyboru:
+
+- `tyr::actor_t` bierze **JSON i oddaje JSON** — ten sam schemat, co jej API
+  HTTP. Jeden builder zapytań i jeden parser obsługują silnik w procesie
+  i ewentualny serwer;
+- `valhalla_build_extract` daje **jeden `.tar` z indeksem**, czytany przez
+  mmap. Ten sam model dystrybucji co PMTiles, więc plik przechodzi
+  istniejącym `RegionStore` bez wyjątków;
+- MethodChannel odpadł: aktor to dosłownie `char* in → char* out`, a kanał
+  dokładałby serializację kodeka, kopię w Kotlinie i **drugą implementację
+  w Swifcie** — czyli dokładnie to, czego wybór Valhalli miał uniknąć.
+
+### Czego Valhalla nie umie i co z tym robimy
+
+**Valhalla nie ma encoded value `curvature` ani języka kosztów.** Costing
+`motorcycle` daje kilka pokręteł (`use_highways`, `use_trails`, `use_tolls`,
+`avoid_bad_surfaces`, `use_living_streets`, `top_speed`, `shortest`) i tyle.
+Pięciu profili z `profiles/` **nie da się przetłumaczyć**.
+
+Odpowiedź: **baza krętych korytarzy jest tym brakującym sygnałem.** I tak
+jedzie na telefon jako osobny rodzaj pliku regionu, a zawiera dokładnie tę
+miarę, której silnikowi brakuje. Zamiast prosić silnik o krętość, podajemy
+mu ją jako punkty pośrednie: `CorridorRouteShaper` co `spacing_m` szuka
+krętego korytarza w promieniu `radius_m` i wstrzykuje jego środek jako
+punkt **`through`** (przejazd), w odróżnieniu od punktów użytkownika, które
+są **`break`** (przystanek). Z „break” w środku nawigacja ogłaszałaby
+przyjazd do miejsca, o które nikt nie prosił.
+
+Warunek monotoniczności: rzut środka korytarza na odcinek musi rosnąć.
+Bez tego dwa korytarze o zbliżonym rzucie dają trasę, która zawraca —
+a Valhalla z punktem `through` posłusznie to policzy.
+
+### Profile offline
+
+`profiles/offline/*.json` — pliki **siostrzane**, nie dodatkowe klucze
+w `profiles/*.json`. Tamten plik jedzie do GraphHoppera dosłownie jako
+`custom_model`, jego schemat ma `additionalProperties: false`, a
+`profiles/` ma zostać czystym custom modelem do wzięcia przez BRoutera
+czy OsmAnda (patrz „Licencje”). Walidator
+`scripts/validate_offline_profiles.py` wymusza parę w obie strony.
+
+To jest **przybliżenie, nie tłumaczenie**, i każdy plik mówi to wprost
+w polu `difference`, które trafia do UI:
+
+| profil | `use_highways` | `use_trails` | korytarze (`spacing_m` / `max_curvature`) | uwaga |
+|---|---|---|---|---|
+| `direct` | 0.90 | 0.00 | wyłączone | najbliżej oryginału |
+| `backroads` | 0.15 | 0.20 | 40 000 / 0.92 | inny mechanizm — patrz niżej |
+| `curvy` | 0.05 | 0.30 | 20 000 / 0.88 | zakręty z korytarzy |
+| `curvy_hills` | 0.05 | 0.35 | 20 000 / 0.88 | **schodzi do `curvy`** |
+| `gravel` | 0.00 | 1.00 | 25 000 / 0.95 + filtr nawierzchni | prawie to samo |
+
+Trzy różnice, których nie wolno zamalować:
+
+- **`curvy_hills` offline nie istnieje.** Valhalla nie zna `average_slope`,
+  a korytarze nie mają wysokości — nie ma czym premiować serpentyn. Stąd
+  `degraded_to: "curvy"` i zdanie w UI.
+- **`backroads` działa innym mechanizmem.** GraphHopper karze `road_class`
+  per krawędź; Valhalla ma jedno globalne `use_highways`, nieodróżniające
+  wojewódzkiej od powiatowej. Trasa będzie mniej boczna.
+- **Przewyższeń i klasy drogi nie ma w odpowiedzi `/route`.** `ascendM`
+  i `majorRoadShare` zostają `null` zamiast zmyślonego zera. `LoopScorer`
+  czyta `null` jako 0%, więc wszystkie warianty offline dostają w tym
+  kryterium tyle samo — ranking między nimi zostaje uczciwy, ale wynik nie
+  jest porównywalny z trasą z instancji.
+
+Suwaki: Valhalla nie ma odpowiednika `distance_influence`. „Agresywność
+krętości” podnosi pokrętła do potęgi gamma **oraz** zagęszcza korytarze
+i zaostrza próg krzywizny — i to drugie jest właściwym nośnikiem krętości.
+„Akceptowane nadłożenie” steruje promieniem szukania, a poniżej 0.15
+włącza `shortest` i **gasi wstrzykiwanie w całości**: nadkładanie drogi za
+zakrętami jest dokładnie tym, czego użytkownik wtedy odmówił.
+
+### Wybór silnika
+
+`CompositeRoutingProvider` — planer widzi zwykły `RoutingProvider` i nie
+wie, że silniki są dwa. Trzy tryby (`auto`, `preferOffline`, `onlineOnly`)
+w ustawieniach, domyślnie `auto`.
+
+Dwie reguły warte zapamiętania:
+
+- **`isOffline` wymaga silnika I pobranego grafu.** Sam silnik bez kafli nie
+  policzy niczego, sama mapa daje tło — stąd `RegionStore.coverageFor('graph')`,
+  a nie `coverage`;
+- w trybie `auto` na telefon schodzimy **wyłącznie przy
+  `RoutingErrorKind.network`**. `pointNotFound`, `noConnection`,
+  `pointOutOfBounds` i `server` to odpowiedzi silnika, a nie usterka łącza:
+  drugi silnik dałby ten sam wynik, a komunikat straciłby powód.
+
+Każda trasa niesie `RouteSource` (silnik, tryb, nazwy korytarzy, zejście
+profilu, notatka o okolicznościach). To jedyny kanał, którym „liczył to
+telefon” dociera do UI — **żaden wybór silnika nie jest cichy**.
+
+### Korytarze na urządzeniu
+
+`SqliteCorridorSource` czyta `curvy_corridors_<region>_mobile.sqlite` —
+tę samą bazę co instancja, tylko bez kolumny `geometry` (aplikacja snapuje
+do środka korytarza, przebieg rysują kafle). Zapytanie jest odtworzeniem
+`Corridors.near` ze `scripts/corridor_server.py` co do znaku: to samo okno
+R-tree, ten sam dokładny filtr haversine, ta sama kolejność, te same sufity.
+Rozjazd oznaczałby inną trasę z zasięgiem i bez niego przy tej samej bazie,
+więc pilnuje go wspólny golden (`tests/fixtures/corridors_parity.json`,
+czytany przez test Pythona **i** Darta).
+
+Zależność to `sqlite3` + `sqlite3_flutter_libs`, nie `sqflite`:
+`corridors_rtree` to `VIRTUAL TABLE USING rtree`, a systemowy SQLite
+Androida nie gwarantuje `SQLITE_ENABLE_RTREE` na każdym ROM-ie od API 24 —
+padłoby „no such module: rtree” na czyimś telefonie, w terenie.
+
 ## Trasa pętlowa (własny generator)
 
 Wbudowany `algorithm=round_trip` traktujemy jako fallback. Właściwy
@@ -123,7 +247,14 @@ trafiają na pasek nad mapą i przełącza się je bez liczenia od nowa.
 Wbudowany `round_trip` wchodzi dopiero wtedy, gdy własny generator nie
 ułoży niczego — i UI mówi wprost, że to trasa z fallbacku.
 
-Snap z punktu 3 działa przez instancję: baza waży kilkadziesiąt megabajtów
+Snap z punktu 3 działa z **dwóch źródeł**: z bazy pobranej razem
+z regionem (`SqliteCorridorSource`, patrz „Routing offline”), a w jej
+braku — z instancji. Plik lokalny wygrywa bezwarunkowo; żadnego łańcucha
+„spytaj bazy, a jak pusto to instancję”, bo pusty wynik jest normalną
+odpowiedzią („nie ma tu krętych dróg”) i taki łańcuch znaczyłby, że tryb
+offline po cichu sięga do sieci.
+
+Wersja po stronie instancji: baza waży kilkadziesiąt megabajtów
 i zostaje na serwerze, a telefon pyta o okolicę punktu
 (`GET /corridors?lat=&lon=&r=`, `HttpCorridorSource` w rdzeniu). Usługą jest
 `scripts/corridor_server.py` — `sqlite3` plus `http.server` z biblioteki
@@ -267,6 +398,8 @@ ostatniego w kolumnie.
 | Graf GH (flex+LM) | GraphHopper import | ~2–4 GB |
 | PMTiles do z14 | Planetiler | ~1–2 GB |
 | `curvy_corridors.sqlite` | własny skrypt | kilkadziesiąt MB |
+| Kafle Valhalli (`tiles.tar`) | `valhalla_build_tiles` + `_extract` | ~80–200 MB / województwo |
+| `curvy_corridors_<region>_mobile.sqlite` | ten sam skrypt, `--no-geometry` | kilka MB |
 | `poi.sqlite` | osmium + filtr kategorii | kilkaset MB |
 
 Offline na telefonie: podział per województwo. Trasy przecinające granicę
@@ -287,9 +420,25 @@ Który region karmi mapę, wybiera użytkownik jawnym przełącznikiem: warstwa
 czyta jeden plik PMTiles i aplikacja nie ma jak zgadnąć, który z pobranych
 regionów jest teraz właściwy.
 
-**Pobrany region daje mapę, nie routing.** Trasy nadal liczy instancja
-(routing offline to faza 3), więc ekran regionów mówi to wprost — odkrycie
-tego po zjechaniu z zasięgu jest gorsze niż jedno zdanie na ekranie.
+**Region to zestaw osobno pobieranych rodzajów** (`RegionKind`), bo każdy
+daje co innego i każdy inaczej waży:
+
+| rodzaj | plik | co daje |
+|---|---|---|
+| `tiles` | `<region>.pmtiles` | mapa jako tło |
+| `curvy` | `curvy.pmtiles` | nakładka „mapa krętości” |
+| `graph` | `valhalla_<region>.tar` | **liczenie tras bez zasięgu** |
+| `corridors` | `curvy_corridors_<region>_mobile.sqlite` | zakręty w trasach offline |
+
+Rozdzielenie jest celowe: graf jest kilkakrotnie większy od reszty i kto
+jeździ w zasięgu, ma prawo wziąć samą mapę. Ekran regionów pokazuje
+rozbicie rozmiarów i **zmienia obietnicę razem ze stanem** — region bez
+grafu mówi „dobierz plik routingu”, region z grafem mówi, że trasy policzą
+się bez zasięgu i że będą inne niż te z instancji.
+
+`RegionStore.coverageFor(kind)` istnieje właśnie dlatego: region z samą
+mapą zgłaszałby przez `coverage` pokrycie, na podstawie którego wybór
+silnika sięgnąłby po routing offline, którego na dysku nie ma.
 
 Cały pipeline w `scripts/`, odpalany z crona co miesiąc.
 
@@ -367,6 +516,14 @@ podejmowane **teraz**, nie później:
 - `usesCleartextTraffic` jest włączone, bo typowa instancja domowa stoi
   pod `http://192.168.x.x:8080`. Ograniczyć tego do prywatnych zakresów
   się nie da — adres podaje użytkownik
+- **silnik offline budowany ze źródeł**, nie z gotowego AAR-a. Istnieje
+  `io.github.rallista:valhalla-mobile` na Maven Central, ale to blob,
+  którego F-Droid nie zbuduje — a jego API jest JNI, więc wymuszałoby
+  MethodChannel i osobną drogę na iOS. Valhalla wchodzi jako submoduł
+  przypięty SHA, razem z zależnościami; **zero `FetchContent`**, bo F-Droid
+  buduje bez dostępu do sieci
+- `sqlite3_flutter_libs` kompiluje amalgamację SQLite ze źródeł (z R-tree),
+  więc baza korytarzy na telefonie też nie wnosi żadnego bloba
 - brak Firebase — crash reporting przez ACRA lub żaden
 - push nie jest potrzebny (grupa działa na MQTT)
 
@@ -380,7 +537,7 @@ w środowisku open source.
 | 0 | Pipeline danych, docker-compose, CI, licencje, CONTRIBUTING | **gotowe** |
 | 1 | Mapa + waypointy + routing zdalny + 5 profili + eksport GPX | **gotowe** (kafle → faza 2) |
 | 2 | Nawigacja, TTS PL, offline PMTiles, mapa krętości | **gotowe** — nawigacja, TTS, kafle, mapa krętości, pobieranie regionów z wznawianiem |
-| 3 | Generator pętli, offline routing (Android) | generator wpięty w UI (trzy warianty) i snapuje do korytarzy z instancji; **brak routingu offline i korytarzy na urządzeniu** |
+| 3 | Generator pętli, offline routing | generator wpięty w UI (trzy warianty); korytarze **na urządzeniu** (`SqliteCorridorSource`); cała warstwa Dart routingu offline gotowa i przetestowana (profile, kształtowanie trasy korytarzami, zapytanie/odpowiedź Valhalli, wybór silnika, UI). **Zostaje warstwa natywna**: `libvalhalla_ffi.so` i `ValhallaFfiActor` |
 | 4 | Warstwa AI, udostępnianie tras linkiem | **gotowe** — planowanie zdaniem (`/ai` + `/poi`), link z planem, otwieranie linku z systemu |
 | 5 | Jazda w grupie, start prac nad iOS | — |
 
