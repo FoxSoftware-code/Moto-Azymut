@@ -34,6 +34,7 @@ class PlannerPage extends StatefulWidget {
     this.onCurvyMap,
     this.offlineRegions = const [],
     this.onOpenRegions,
+    this.onOpenOfflineRouting,
     this.hazards = const [],
     this.hazardAttribution,
     this.geocoder,
@@ -74,6 +75,9 @@ class PlannerPage extends StatefulWidget {
   /// Wejście do ekranu regionów. `null`, gdy katalog danych jest
   /// niedostępny — wtedy trybu offline po prostu nie ma.
   final VoidCallback? onOpenRegions;
+
+  /// Ekran routingu bez zasiegu: tryb i lista roznic wobec instancji.
+  final VoidCallback? onOpenOfflineRouting;
 
   /// Warstwa ostrzeżeń z instancji: fotoradary i miejsca podwyższonego
   /// ryzyka. Pusta, gdy instancja ich nie wystawia.
@@ -600,6 +604,7 @@ class _PlannerPageState extends State<PlannerPage> {
                 instanceName: widget.instance.name,
                 onOpenSettings: widget.onOpenSettings,
                 onOpenRegions: widget.onOpenRegions,
+                onOpenOfflineRouting: widget.onOpenOfflineRouting,
                 onOpenLink: _openLinkDialog,
                 onOpenAi: widget.onOpenAi,
                 onPlanWithAi: model.canPlanWithAi ? _planWithAi : null,
@@ -821,6 +826,7 @@ class _TopPanel extends StatelessWidget {
     this.onSearch,
     this.onOpenSettings,
     this.onOpenRegions,
+    this.onOpenOfflineRouting,
     this.onOpenLink,
     this.onOpenAi,
     this.onPlanWithAi,
@@ -840,6 +846,7 @@ class _TopPanel extends StatelessWidget {
   final VoidCallback? onSearch;
   final VoidCallback? onOpenSettings;
   final VoidCallback? onOpenRegions;
+  final VoidCallback? onOpenOfflineRouting;
   final VoidCallback? onOpenLink;
   final VoidCallback? onOpenAi;
 
@@ -888,6 +895,7 @@ class _TopPanel extends StatelessWidget {
                         onEnforcementWarnings: onEnforcementWarnings,
                         onOpenInstance: onOpenSettings,
                         onOpenRegions: onOpenRegions,
+                        onOpenOfflineRouting: onOpenOfflineRouting,
                         onOpenLink: onOpenLink,
                         onOpenAi: onOpenAi,
                       ),
@@ -1623,6 +1631,7 @@ class _SettingsMenu extends StatelessWidget {
     required this.onEnforcementWarnings,
     required this.onOpenInstance,
     this.onOpenRegions,
+    this.onOpenOfflineRouting,
     this.onOpenLink,
     this.onOpenAi,
   });
@@ -1631,6 +1640,7 @@ class _SettingsMenu extends StatelessWidget {
   final ValueChanged<bool>? onEnforcementWarnings;
   final VoidCallback? onOpenInstance;
   final VoidCallback? onOpenRegions;
+  final VoidCallback? onOpenOfflineRouting;
   final VoidCallback? onOpenLink;
   final VoidCallback? onOpenAi;
 
@@ -1661,6 +1671,17 @@ class _SettingsMenu extends StatelessWidget {
                 Icon(Icons.download_for_offline_outlined),
                 SizedBox(width: 12),
                 Text('Regiony offline'),
+              ],
+            ),
+          ),
+        if (onOpenOfflineRouting != null)
+          PopupMenuItem<void>(
+            onTap: onOpenOfflineRouting,
+            child: const Row(
+              children: [
+                Icon(Icons.signal_cellular_off_outlined),
+                SizedBox(width: 12),
+                Expanded(child: Text('Routing bez zasięgu')),
               ],
             ),
           ),

@@ -20,6 +20,7 @@ import 'src/planner/planner_model.dart';
 import 'src/planner/planner_page.dart';
 import 'src/settings/ai_page.dart';
 import 'src/settings/instance_page.dart';
+import 'src/settings/offline_routing_page.dart';
 import 'src/settings/regions_page.dart';
 
 Future<void> main() async {
@@ -54,6 +55,11 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
   /// więc `Navigator.of(context)` z tego miejsca nie ma czego znaleźć —
   /// ekrany pchamy kluczem.
   final GlobalKey<NavigatorState> _navigator = GlobalKey<NavigatorState>();
+
+  /// Silnik routingu na telefonie. `null`, dopóki warstwa natywna nie
+  /// zostanie podpięta (kroki 8-10 fazy 3) — do tego czasu kompozyt widzi
+  /// sam `remote` i zachowuje się dokładnie jak wcześniej.
+  RoutingProvider? _offlineRouting;
 
   /// Korytarze widziane przez planer. Warstwa pośrednia, bo źródło zmienia
   /// się w trakcie życia planera (przełączony region, dociągnięta baza),
@@ -175,7 +181,7 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
       _planner?.dispose();
       _poiCategories = categories;
       _planner = PlannerModel(
-        routing: config.routing(_transport),
+        routing: _routing(config),
         profiles: profiles,
         profileId: widget.settings.profileId,
         corridors: _corridorSource,
@@ -257,6 +263,20 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
     return PhotonGeocoder(endpoint: endpoint, transport: _transport);
   }
 
+  /// Routing widziany przez planer: instancja, telefon albo jedno i drugie.
+  ///
+  /// Planer dostaje zwykły [RoutingProvider] i nie wie, że silniki są dwa —
+  /// to jest cała nagroda za abstrakcję z ARCHITECTURE.md. Kompozyt czyta
+  /// pokrycie **grafem** (nie mapą), więc region z samymi kaflami nie
+  /// obiecuje tras bez zasięgu.
+  RoutingProvider _routing(InstanceConfig config) => CompositeRoutingProvider(
+        remote: config.routing(_transport),
+        offline: _offlineRouting,
+        offlineRegions: () =>
+            _regions?.coverageFor(RegionKind.graph) ?? const [],
+        mode: widget.settings.routingMode,
+      );
+
   /// Przestawia korytarze na właściwe źródło: baza pobrana z regionem, a
   /// w jej braku instancja. Wołane przy zmianie instancji i przy zmianie
   /// aktywnego regionu — bez tego drugiego użytkownik dociągnąłby bazę
@@ -331,10 +351,67 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
         knownCategories: _poiCategories,
       ),
       poi: HttpPoiSource(endpoint: poiEndpoint, transport: _transport),
-      routing: config.routing(_transport),
+      routing: _routing(config),
       profiles: profiles,
       geocoder: _geocoder(config),
     );
+  }
+
+  /// Ekran routingu bez zasięgu.
+  ///
+  /// Zmiana trybu przeładowuje planer, bo tryb wchodzi do kompozytu przy
+  /// jego budowie — inaczej wybór działałby dopiero po restarcie aplikacji.
+  Future<void> _openOfflineRouting() async {
+    final navigator = _navigator.currentState;
+    final instance = _instance;
+    if (navigator == null || instance == null) return;
+
+    final before = widget.settings.routingMode;
+    await navigator.push(MaterialPageRoute<void>(
+      builder: (_) => OfflineRoutingPage(
+        mode: widget.settings.routingMode,
+        hasEngine: _offlineRouting != null,
+        regionsWithGraph: [
+          for (final r in _regions?.coverageFor(RegionKind.graph) ?? const [])
+            r.name,
+        ],
+        hasCorridors: _corridorSource.isLocal,
+        onModeChanged: (mode) async {
+          await widget.settings.setRoutingMode(mode);
+          if (mounted) setState(() {});
+        },
+      ),
+    ));
+    if (!mounted) return;
+    if (widget.settings.routingMode != before) _rebuildPlanner(instance);
+  }
+
+  /// Przebudowuje planer z zachowaniem ułożonych punktów trasy.
+  ///
+  /// Potrzebne, gdy zmienia się coś, co planer dostaje **raz**, przy
+  /// powstaniu — jak wybór silnika. Punkty przenosimy ręcznie, bo ich
+  /// utrata przy zmianie ustawienia byłaby karą za zajrzenie do ustawień.
+  void _rebuildPlanner(InstanceConfig instance) {
+    final previous = _planner;
+    if (previous == null) return;
+    final waypoints = previous.waypoints.toList();
+    setState(() {
+      _planner = PlannerModel(
+        routing: _routing(instance),
+        profiles: previous.profiles,
+        profileId: previous.profile.id,
+        corridors: _corridorSource,
+        tripPlanner: _tripPlanner(instance, previous.profiles),
+        tuning: ProfileTuning(
+          curviness: widget.settings.curviness,
+          detourTolerance: widget.settings.detourTolerance,
+        ),
+      );
+      for (final w in waypoints) {
+        _planner!.addWaypoint(w.position, name: w.name);
+      }
+    });
+    previous.dispose();
   }
 
   /// Ekran ustawień warstwy AI. Zmiana przeładowuje planer, bo od niej
@@ -444,6 +521,7 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
                   offlineRegions: _regions?.coverage ?? const [],
                   onOpenRegions:
                       _regions == null ? null : () => _openRegions(instance),
+                  onOpenOfflineRouting: _openOfflineRouting,
                   hazards: _hazardList,
                   hazardAttribution: _hazards.attribution,
                   geocoder: _geocoder(instance),

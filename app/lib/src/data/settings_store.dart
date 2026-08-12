@@ -1,3 +1,4 @@
+import 'package:moto_core/moto_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Ustawienia użytkownika. Świadomie płaskie i lokalne — nie ma konta,
@@ -17,6 +18,7 @@ class SettingsStore {
   static const _kHazards = 'hazard_warnings';
   static const _kCurvyMap = 'curvy_map';
   static const _kOfflineRegion = 'offline_region';
+  static const _kRoutingMode = 'routing_mode';
   static const _kAiEnabled = 'ai_enabled';
   static const _kAiBaseUrl = 'ai_base_url';
   static const _kAiModel = 'ai_model';
@@ -74,6 +76,25 @@ class SettingsStore {
       await _prefs.setString(_kOfflineRegion, id);
     }
   }
+
+  /// Czym liczyć trasy: instancją, telefonem, czy jednym i drugim.
+  ///
+  /// Domyślnie [RoutingMode.auto] — instancja daje pełną jakość profili
+  /// (zna krętość dróg), więc jest pierwszym wyborem, a telefon wchodzi
+  /// dopiero po zjechaniu z zasięgu. Kto jedzie z wyłączonym transferem,
+  /// ustawia `preferOffline` raz i ma spokój.
+  RoutingMode get routingMode {
+    final raw = _prefs.getString(_kRoutingMode);
+    // Nieznana wartość (starsze albo nowsze ustawienia) wraca do domyślnej,
+    // zamiast wywracać start aplikacji.
+    return RoutingMode.values.firstWhere(
+      (m) => m.name == raw,
+      orElse: () => RoutingMode.auto,
+    );
+  }
+
+  Future<void> setRoutingMode(RoutingMode mode) =>
+      _prefs.setString(_kRoutingMode, mode.name);
 
   /// Warstwa AI. **Domyślnie wyłączona** — to jedyna część aplikacji,
   /// która wysyła zdanie użytkownika do usługi trzeciej strony, i musi

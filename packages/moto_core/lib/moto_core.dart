@@ -24,6 +24,7 @@ export 'src/navigation/maneuver_text.dart';
 export 'src/navigation/navigation_session.dart';
 export 'src/offline/region_coverage.dart';
 export 'src/polyline.dart';
+export 'src/routing/composite_routing.dart';
 export 'src/routing/profiles.dart';
 export 'src/routing/remote_graphhopper.dart';
 export 'src/routing/routing_provider.dart';
