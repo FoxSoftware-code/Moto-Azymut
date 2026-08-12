@@ -96,7 +96,7 @@ class _RegionsPageState extends State<RegionsPage> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
         children: [
-          const _OfflineNote(),
+          _OfflineNote(hasGraph: store.hasOfflineRouting),
           if (widget.available.isEmpty)
             const Padding(
               padding: EdgeInsets.all(16),
@@ -127,8 +127,16 @@ class _RegionsPageState extends State<RegionsPage> {
 }
 
 /// Bez tego zdania „region pobrany” brzmi jak „aplikacja działa offline”.
+///
+/// Treść zależy od stanu, bo region składa się z osobno pobieranych
+/// rodzajów ([RegionKind]) i każdy daje co innego: mapa daje tło, graf
+/// daje trasy, korytarze dają zakręty. Jedno zdanie na wszystkie przypadki
+/// musiałoby kłamać w co najmniej jednym.
 class _OfflineNote extends StatelessWidget {
-  const _OfflineNote();
+  const _OfflineNote({required this.hasGraph});
+
+  /// Czy którykolwiek pobrany region liczy trasy bez zasięgu.
+  final bool hasGraph;
 
   @override
   Widget build(BuildContext context) {
@@ -136,17 +144,24 @@ class _OfflineNote extends StatelessWidget {
     return Card(
       color: scheme.secondaryContainer,
       elevation: 0,
-      child: const Padding(
-        padding: EdgeInsets.all(12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
         child: Row(
           children: [
-            Icon(Icons.info_outline),
-            SizedBox(width: 12),
+            const Icon(Icons.info_outline),
+            const SizedBox(width: 12),
             Expanded(
               child: Text(
-                'Pobrany region daje mapę bez zasięgu. Liczenie tras nadal '
-                'wymaga połączenia z instancją — routing offline dopiero '
-                'powstaje.',
+                hasGraph
+                    // Trasa z telefonu jest INNA, nie gorszą wersją tej samej.
+                    // To zdanie ma to powiedzieć, zanim ktoś odkryje różnicę
+                    // w Bieszczadach.
+                    ? 'Pobrany region liczy trasy bez zasięgu. Silnik na '
+                        'telefonie nie zna krętości dróg, więc trasy będą inne '
+                        'niż te z instancji — szczegóły w „Routing bez zasięgu”.'
+                    : 'Pobrany region daje mapę bez zasięgu. Żeby liczyć trasy, '
+                        'dobierz do niego plik routingu — sama mapa to tło, '
+                        'nie trasy.',
               ),
             ),
           ],
@@ -209,6 +224,7 @@ class _RegionTile extends StatelessWidget {
                 'Dane z ${region.dataBuilt}',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
+            _RozbicieRozmiarow(listing: listing, installed: installed),
             if (downloading) ...[
               const SizedBox(height: 8),
               LinearProgressIndicator(value: progress!.fraction),
@@ -268,4 +284,59 @@ String formatBytes(int bytes) {
   if (bytes >= 1000000) return '${(bytes / 1e6).round()} MB';
   if (bytes >= 1000) return '${(bytes / 1e3).round()} kB';
   return '$bytes B';
+}
+
+/// Z czego składa się region i ile waży każda część.
+///
+/// „420 MB” i „420 MB mapy + 180 MB routingu + 6 MB korytarzy” to dwie
+/// różne decyzje. Graf jest duży i nie każdy go potrzebuje — kto jeździ
+/// w zasięgu, ma prawo wziąć samą mapę i wiedzieć, ile na tym oszczędza.
+class _RozbicieRozmiarow extends StatelessWidget {
+  const _RozbicieRozmiarow({required this.listing, required this.installed});
+
+  final RegionListing listing;
+  final InstalledRegion? installed;
+
+  static const _etykiety = <String, String>{
+    RegionKind.tiles: 'mapa',
+    RegionKind.curvy: 'krętość',
+    RegionKind.graph: 'routing',
+    RegionKind.corridors: 'korytarze',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final czesci = <Widget>[];
+
+    for (final kind in _etykiety.keys) {
+      final file = listing.fileOf(kind);
+      if (file == null) continue;
+      final mam = installed?.has(kind) ?? false;
+      czesci.add(Padding(
+        padding: const EdgeInsets.only(right: 10),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              mam ? Icons.check_circle : Icons.circle_outlined,
+              size: 13,
+              color: mam ? theme.colorScheme.primary : theme.colorScheme.outline,
+            ),
+            const SizedBox(width: 3),
+            Text(
+              '${_etykiety[kind]} ${formatBytes(file.sizeBytes)}',
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
+        ),
+      ));
+    }
+
+    if (czesci.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Wrap(runSpacing: 2, children: czesci),
+    );
+  }
 }

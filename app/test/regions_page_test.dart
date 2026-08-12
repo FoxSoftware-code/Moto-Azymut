@@ -14,9 +14,19 @@ class _Downloader implements FileDownloader {
   final Completer<void> gate = Completer<void>();
   bool hold = false;
 
+  /// Bufor spelniajacy naglowek grafu (ustar na 257) i bazy korytarzy
+  /// (SQLite na 0) naraz - RegionStore sprawdza je po pobraniu, wiec
+  /// atrapa musi je miec, zeby plik w ogole trafil do spisu.
+  static Uint8List _tresc() {
+    final bytes = Uint8List(1000)..fillRange(0, 1000, 1);
+    bytes.setAll(0, 'SQLite format 3'.codeUnits);
+    bytes.setAll(257, 'ustar'.codeUnits);
+    return bytes;
+  }
+
   @override
   Future<DownloadResponse> get(Uri url, {int offset = 0}) async {
-    final body = Uint8List.fromList(List.filled(1000 - offset, 1));
+    final body = Uint8List.sublistView(_tresc(), offset);
     return DownloadResponse(
       statusCode: offset > 0 ? 206 : 200,
       contentLength: body.length,
@@ -32,7 +42,7 @@ class _Downloader implements FileDownloader {
   void close() {}
 }
 
-RegionListing _listing() => RegionListing(
+RegionListing _listing({bool withGraph = false}) => RegionListing(
       region: const core.OfflineRegion(
         id: 'swietokrzyskie',
         name: 'Świętokrzyskie',
@@ -42,10 +52,22 @@ RegionListing _listing() => RegionListing(
       ),
       files: [
         RegionFile(
-          kind: 'tiles',
+          kind: RegionKind.tiles,
           url: Uri.parse('http://instancja.test/tiles/swietokrzyskie.pmtiles'),
           sizeBytes: 1000,
         ),
+        if (withGraph) ...[
+          RegionFile(
+            kind: RegionKind.graph,
+            url: Uri.parse('http://instancja.test/offline/valhalla.tar'),
+            sizeBytes: 1000,
+          ),
+          RegionFile(
+            kind: RegionKind.corridors,
+            url: Uri.parse('http://instancja.test/offline/corridors.sqlite'),
+            sizeBytes: 1000,
+          ),
+        ],
       ],
     );
 
@@ -65,24 +87,49 @@ void main() {
     if (dir.existsSync()) dir.deleteSync(recursive: true);
   });
 
-  Widget page({String? active, ValueChanged<String?>? onUse}) => MaterialApp(
+  Widget page({
+    String? active,
+    ValueChanged<String?>? onUse,
+    bool withGraph = false,
+  }) =>
+      MaterialApp(
         home: RegionsPage(
           store: store,
-          available: [_listing()],
+          available: [_listing(withGraph: withGraph)],
           activeRegionId: active,
           onUseOffline: onUse ?? (_) {},
         ),
       );
 
-  testWidgets('ekran mówi wprost, czego pobranie NIE daje', (tester) async {
+  testWidgets('sama mapa nie obiecuje tras bez zasięgu', (tester) async {
     await tester.pumpWidget(page());
 
     // Bez tego zdania „region pobrany" czyta się jak „aplikacja działa
-    // offline", a routing nadal wymaga instancji.
-    expect(
-      find.textContaining('Liczenie tras nadal'),
-      findsOneWidget,
-    );
+    // offline", a mapa bez grafu routingu daje wyłącznie tło.
+    expect(find.textContaining('dobierz do niego plik routingu'), findsOneWidget);
+  });
+
+  testWidgets('pobrany graf zmienia obietnicę i mówi o różnicy', (tester) async {
+    // runAsync, bo download dotyka prawdziwego dysku - w strefie FakeAsync
+    // to Future nigdy by sie nie domknelo i test wisialby bez konca.
+    await tester.runAsync(() => store.download(_listing(withGraph: true)));
+    expect(store.hasOfflineRouting, isTrue, reason: store.error);
+    await tester.pumpWidget(page(withGraph: true));
+
+    // Teraz trasy policzą się bez zasięgu - ale są INNE niż te z instancji,
+    // i to jest ta informacja, której nie wolno przemilczeć.
+    expect(find.textContaining('liczy trasy bez zasięgu'), findsOneWidget);
+    expect(find.textContaining('nie zna krętości dróg'), findsOneWidget);
+  });
+
+  testWidgets('rozbicie rozmiarów pokazuje, za co się płaci miejscem',
+      (tester) async {
+    await tester.pumpWidget(page(withGraph: true));
+
+    // „420 MB" i „420 MB mapy + 180 MB routingu" to dwie różne decyzje.
+    expect(find.text('mapa 1 kB'), findsOneWidget);
+    expect(find.text('routing 1 kB'), findsOneWidget);
+    expect(find.text('korytarze 1 kB'), findsOneWidget);
   });
 
   testWidgets('region z katalogu pokazuje rozmiar i datę danych',

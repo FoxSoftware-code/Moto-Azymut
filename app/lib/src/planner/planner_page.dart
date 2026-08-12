@@ -940,6 +940,7 @@ class _TopPanel extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (route?.source case final source?) _ZrodloTrasy(source: source),
                 ],
               ),
             ),
@@ -1817,3 +1818,73 @@ class _AiCard extends StatelessWidget {
 
 /// Dwie drogi podania trasy dalej — plik i link.
 enum _ShareKind { gpx, link }
+
+/// Jednoliniowy pasek: czym policzono tę trasę i co z tego wynika.
+///
+/// Zostaje na ekranie, a nie znika jak SnackBar — to nie jest zdarzenie,
+/// tylko właściwość leżącej przed użytkownikiem trasy. Trasa z telefonu
+/// jest INNA niż ta z instancji, a nie gorszą wersją tej samej, i to jest
+/// jedyne miejsce, w którym da się to powiedzieć w chwili, gdy ma
+/// znaczenie.
+///
+/// Trasa z instancji nie pokazuje niczego: to jest stan domyślny i pasek
+/// przy każdej trasie byłby szumem.
+class _ZrodloTrasy extends StatelessWidget {
+  const _ZrodloTrasy({required this.source});
+
+  final core.RouteSource source;
+
+  @override
+  Widget build(BuildContext context) {
+    final zdania = _zdania();
+    if (zdania.isEmpty) return const SizedBox.shrink();
+
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 2, 4, 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            source.offline ? Icons.signal_cellular_off_outlined : Icons.cloud_outlined,
+            size: 15,
+            color: theme.colorScheme.outline,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              zdania.join(' '),
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: theme.colorScheme.outline),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<String> _zdania() {
+    final out = <String>[];
+
+    // Notatka o okolicznościach idzie pierwsza: „instancja nieosiągalna”
+    // tłumaczy, dlaczego w ogóle czytamy resztę.
+    final note = source.note;
+    if (note != null && note.isNotEmpty) out.add(note);
+
+    if (source.offline) {
+      if (source.usedCorridors) {
+        out.add('Policzone na telefonie; zakręty z bazy korytarzy '
+            '(przez: ${source.corridorNames.take(3).join(', ')}).');
+      } else {
+        // Brak korytarzy to nie drobiazg: bez nich silnik nie ma czym
+        // premiować zakrętów i trasa wychodzi wyraźnie prostsza.
+        out.add('Policzone na telefonie, bez bazy korytarzy — trasa jest '
+            'prostsza niż ta z instancji.');
+      }
+      if (source.degradedFrom != null) {
+        out.add('Offline nie zna nachyleń — użyto profilu „Maksimum zakrętów”.');
+      }
+    }
+    return out;
+  }
+}
