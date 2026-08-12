@@ -54,16 +54,44 @@ jobs:
             https://download.geofabrik.de/europe/andorra-latest.osm.pbf
           python3 scripts/curvature_index.py \
             --input /tmp/andorra.osm.pbf --output /tmp/curvy.sqlite
+          # Ta sama baza w wersji na telefon. Musi miec tyle samo korytarzy
+          # (snap dziala tak samo) i byc wyraznie mniejsza (bez geometrii).
+          python3 scripts/curvature_index.py \
+            --input /tmp/andorra.osm.pbf --output /tmp/curvy_mobile.sqlite \
+            --no-geometry
           python3 scripts/poi_to_sqlite.py \
             --input /tmp/andorra.osm.pbf --output /tmp/poi.sqlite
           python3 - <<'EOF'
-          import sqlite3, sys
+          import os, sqlite3, sys
           for db, table, minimum in (("/tmp/curvy.sqlite", "corridors", 50),
+                                     ("/tmp/curvy_mobile.sqlite", "corridors", 50),
                                      ("/tmp/poi.sqlite", "poi", 200)):
               n = sqlite3.connect(db).execute("select count(*) from %s" % table).fetchone()[0]
               print(db, n)
               if n < minimum:
                   sys.exit("za malo rekordow w %s: %d" % (db, n))
+
+          pelna = sqlite3.connect("/tmp/curvy.sqlite")
+          mobilna = sqlite3.connect("/tmp/curvy_mobile.sqlite")
+          # Parzystosc: baza mobilna nie moze zgubic ani jednego korytarza,
+          # bo aplikacja snapuje do tych samych srodkow co instancja.
+          for kolumna in ("count(*)", "round(sum(mid_lat + mid_lon), 6)"):
+              a = pelna.execute("select %s from corridors" % kolumna).fetchone()[0]
+              b = mobilna.execute("select %s from corridors" % kolumna).fetchone()[0]
+              if a != b:
+                  sys.exit("baza mobilna rozjechala sie z pelna (%s): %r != %r"
+                           % (kolumna, a, b))
+          if mobilna.execute(
+                  "select count(*) from corridors where geometry != ''").fetchone()[0]:
+              sys.exit("baza mobilna zapisala geometrie mimo --no-geometry")
+
+          # R-tree musi byc uzywalny - to na nim stoi zapytanie o okolice.
+          mobilna.execute("select count(*) from corridors_rtree").fetchone()
+
+          duza, mala = os.path.getsize("/tmp/curvy.sqlite"), os.path.getsize("/tmp/curvy_mobile.sqlite")
+          print("rozmiar: pelna %d B, mobilna %d B" % (duza, mala))
+          if mala >= duza:
+              sys.exit("baza mobilna nie jest mniejsza od pelnej")
           EOF
 
   core:
