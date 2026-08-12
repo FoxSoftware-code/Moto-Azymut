@@ -14,6 +14,7 @@ export 'src/export/gpx.dart';
 export 'src/geo.dart';
 export 'src/geocoding/geocoder.dart';
 export 'src/hazards/hazards.dart';
+export 'src/loop/corridor_shaper.dart';
 export 'src/loop/corridor_source.dart';
 export 'src/loop/http_corridor_source.dart';
 export 'src/loop/loop_planner.dart';
