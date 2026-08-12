@@ -1,0 +1,21 @@
+{
+  "_comment": "Maksimum zakretow. Silnik na telefonie, odpowiednik ../curvy.json.",
+  "engine": "valhalla",
+  "costing": "motorcycle",
+  "costing_options": {
+    "use_highways": 0.05,
+    "use_trails": 0.3,
+    "use_tolls": 0.1,
+    "avoid_bad_surfaces": 0.6,
+    "use_living_streets": 0.2,
+    "top_speed": 110
+  },
+  "corridors": {
+    "enabled": true,
+    "spacing_m": 20000,
+    "radius_m": 15000,
+    "max_curvature": 0.88,
+    "max_via": 8
+  },
+  "difference": "Silnik na telefonie nie zna kretosci drog. Zakrety biora sie z bazy korytarzy, wiec trasa bedzie inna niz ta z instancji."
+}

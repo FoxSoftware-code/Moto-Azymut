@@ -26,5 +26,6 @@ export 'src/polyline.dart';
 export 'src/routing/profiles.dart';
 export 'src/routing/remote_graphhopper.dart';
 export 'src/routing/routing_provider.dart';
+export 'src/routing/valhalla/offline_profile.dart';
 export 'src/share/route_link.dart';
 export 'src/tiles/tile_provider.dart';

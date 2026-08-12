@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/moto-router/schemas/offline_profile.schema.json",
+  "title": "moto-router offline route profile",
+  "description": "Odpowiednik profilu z profiles/ dla silnika dzialajacego NA TELEFONIE (Valhalla). Osobny plik, a nie dodatkowe klucze w profiles/*.json, bo tamten plik jest wysylany do GraphHoppera doslownie jako `custom_model`. To NIE jest tlumaczenie profilu, tylko przyblizenie: Valhalla nie ma encoded value `curvature` ani jezyka kosztow, wiec kretosc bierze sie z bazy korytarzy wstrzykiwanej jako punkty posrednie.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["engine", "costing", "costing_options", "corridors", "difference"],
+  "properties": {
+    "_comment": { "type": "string" },
+    "engine": {
+      "const": "valhalla",
+      "description": "Silnik, ktorego dotycza te ustawienia. Jedna wartosc, ale zapisana wprost - drugi silnik offline oznaczalby inny zestaw pokretel."
+    },
+    "costing": {
+      "const": "motorcycle",
+      "description": "Model kosztu Valhalli. `motorcycle` jako jedyny zna use_trails i traktuje motocykl inaczej niz auto."
+    },
+    "costing_options": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Pokretla costingu Valhalli. Zamkniety zbior - Valhalla nie ma jezyka wyrazen, wiec czego tu nie ma, tego nie da sie wyrazic.",
+      "properties": {
+        "use_highways": {
+          "type": "number", "minimum": 0, "maximum": 1,
+          "description": "0 = uciekaj od drog glownych, 1 = preferuj. Jedno pokretlo na motorway/trunk/primary lacznie - stad przyblizenie profilu backroads."
+        },
+        "use_trails": {
+          "type": "number", "minimum": 0, "maximum": 1,
+          "description": "Pokretlo przygody: 0 omija drogi gruntowe i zle nawierzchnie, 1 zjezdza z glownych na boczne."
+        },
+        "use_tolls": { "type": "number", "minimum": 0, "maximum": 1 },
+        "avoid_bad_surfaces": {
+          "type": "number", "minimum": 0, "maximum": 1,
+          "description": "1 = trzymaj sie asfaltu, 0 = nawierzchnia bez znaczenia."
+        },
+        "use_living_streets": { "type": "number", "minimum": 0, "maximum": 1 },
+        "top_speed": {
+          "type": "number", "minimum": 10, "maximum": 252,
+          "description": "Sufit predkosci w km/h. Wplywa na czas przejazdu i na to, ktore drogi wygrywaja."
+        }
+      }
+    },
+    "corridors": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "spacing_m", "radius_m", "max_curvature", "max_via"],
+      "description": "Kretosc offline. Valhalla jej nie zna, wiec bierze sie z bazy korytarzy: co `spacing_m` na odcinku szukamy krętego korytarza w promieniu `radius_m` i wstrzykujemy jego srodek jako punkt `through`.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "false dla profili, ktore z zalozenia nie kluczą (direct)."
+        },
+        "spacing_m": {
+          "type": "number", "minimum": 0,
+          "description": "Co ile metrow odcinka szukac korytarza. Nizej = gesciej i krecej, ale wiecej punktow i dluzsze liczenie."
+        },
+        "radius_m": {
+          "type": "number", "minimum": 0, "maximum": 50000,
+          "description": "Promien szukania wokol probki. Sufit ten sam co w corridor_server.py."
+        },
+        "max_curvature": {
+          "type": "number", "minimum": 0.01, "maximum": 1,
+          "description": "Prog krzywizny korytarza; nizej = tylko naprawde krete. Im nizej, tym latwiej o brak trafien."
+        },
+        "max_via": {
+          "type": "integer", "minimum": 0, "maximum": 20,
+          "description": "Sufit wstrzyknietych punktow na cale zapytanie. Powyzej ~20 lokalizacji czas Valhalli rosnie zauwazalnie."
+        },
+        "surfaces": {
+          "type": ["array", "null"],
+          "items": { "type": "string" },
+          "description": "Dopuszczalne nawierzchnie korytarza; null = dowolna. Uzywane przez gravel."
+        }
+      }
+    },
+    "difference": {
+      "type": "string",
+      "minLength": 10,
+      "description": "Zdanie do UI: czym trasa policzona na telefonie rozni sie od tej z instancji. Wymagane, bo cicha degradacja jest gorsza od gorszej trasy."
+    },
+    "degraded_to": {
+      "type": ["string", "null"],
+      "description": "Profil, ktorego uzywamy zamiast tego, gdy offline nie ma czym go obsluzyc (curvy_hills -> curvy)."
+    }
+  }
+}

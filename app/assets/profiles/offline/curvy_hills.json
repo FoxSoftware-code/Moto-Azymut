@@ -1,0 +1,22 @@
+{
+  "_comment": "Zakrety w gorach. Offline schodzi do curvy - patrz degraded_to.",
+  "engine": "valhalla",
+  "costing": "motorcycle",
+  "costing_options": {
+    "use_highways": 0.05,
+    "use_trails": 0.35,
+    "use_tolls": 0.1,
+    "avoid_bad_surfaces": 0.6,
+    "use_living_streets": 0.2,
+    "top_speed": 100
+  },
+  "corridors": {
+    "enabled": true,
+    "spacing_m": 20000,
+    "radius_m": 15000,
+    "max_curvature": 0.88,
+    "max_via": 8
+  },
+  "difference": "Silnik na telefonie nie zna ani kretosci, ani nachylen, a baza korytarzy nie ma wysokosci - offline nie ma czym premiowac serpentyn.",
+  "degraded_to": "curvy"
+}

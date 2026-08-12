@@ -1,0 +1,19 @@
+{
+  "_comment": "Z punktu A do B. Silnik na telefonie, odpowiednik ../direct.json.",
+  "engine": "valhalla",
+  "costing": "motorcycle",
+  "costing_options": {
+    "use_highways": 0.9,
+    "use_trails": 0.0,
+    "use_tolls": 0.5,
+    "avoid_bad_surfaces": 0.9
+  },
+  "corridors": {
+    "enabled": false,
+    "spacing_m": 0,
+    "radius_m": 0,
+    "max_curvature": 0.92,
+    "max_via": 0
+  },
+  "difference": "Trasa bez zakretow na sile - to jedyny profil, ktory offline daje niemal to samo co instancja."
+}

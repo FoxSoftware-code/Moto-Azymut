@@ -64,4 +64,7 @@ flutter:
     # Profile sa wspoldzielone z serwerem i walidatorem w CI - aplikacja
     # czyta te same pliki, zamiast trzymac wlasna kopie.
     - assets/profiles/
+    # Odpowiedniki profili dla silnika na telefonie. Flutter nie pakuje
+    # podkatalogow rekurencyjnie - kazdy musi byc wymieniony osobno.
+    - assets/profiles/offline/
     - assets/style/

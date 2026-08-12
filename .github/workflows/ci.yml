@@ -20,10 +20,19 @@ jobs:
       - name: Walidator profili
         run: python3 scripts/validate_profiles.py
 
+      # Odpowiedniki profili dla silnika na telefonie. Osobny walidator, bo
+      # to inny silnik i inne pokretla - blad w kalibracji Valhalli nie ma
+      # blokowac zmiany profilu GraphHoppera i odwrotnie. Wymusza tez pare
+      # w obie strony: profil bez odpowiednika offline znaczy, ze uzytkownik
+      # wybiera cos, czego telefon nie umie policzyc.
+      - name: Walidator profili offline
+        run: python3 scripts/validate_offline_profiles.py
+
       - name: JSON Schema
         run: |
           pip install --quiet check-jsonschema
           check-jsonschema --schemafile schemas/profile.schema.json profiles/*.json
+          check-jsonschema --schemafile schemas/offline_profile.schema.json profiles/offline/*.json
 
   scripts:
     name: Skrypty pipeline'u

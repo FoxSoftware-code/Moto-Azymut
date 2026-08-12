@@ -1,0 +1,21 @@
+{
+  "_comment": "Boczne drogi zamiast krajowych. Silnik na telefonie, odpowiednik ../backroads.json.",
+  "engine": "valhalla",
+  "costing": "motorcycle",
+  "costing_options": {
+    "use_highways": 0.15,
+    "use_trails": 0.2,
+    "use_tolls": 0.05,
+    "avoid_bad_surfaces": 0.8,
+    "use_living_streets": 0.2,
+    "top_speed": 100
+  },
+  "corridors": {
+    "enabled": true,
+    "spacing_m": 40000,
+    "radius_m": 15000,
+    "max_curvature": 0.92,
+    "max_via": 6
+  },
+  "difference": "Silnik na telefonie ma jedno pokretlo na drogi glowne zamiast kary za kazda klase drogi osobno, wiec nie odroznia wojewodzkiej od powiatowej. Trasa bedzie mniej boczna niz ta z instancji."
+}

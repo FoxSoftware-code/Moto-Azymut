@@ -1,0 +1,21 @@
+{
+  "_comment": "Szutry i drogi gruntowe. Silnik na telefonie, odpowiednik ../gravel.json.",
+  "engine": "valhalla",
+  "costing": "motorcycle",
+  "costing_options": {
+    "use_highways": 0.0,
+    "use_trails": 1.0,
+    "use_tolls": 0.1,
+    "avoid_bad_surfaces": 0.0,
+    "top_speed": 80
+  },
+  "corridors": {
+    "enabled": true,
+    "spacing_m": 25000,
+    "radius_m": 15000,
+    "max_curvature": 0.95,
+    "max_via": 6,
+    "surfaces": ["gravel", "compacted", "fine_gravel", "dirt", "ground", "unpaved"]
+  },
+  "difference": "Pokretlo przygody w silniku na telefonie robi prawie to samo co profil z instancji - z piatki profili ten jest najblizej oryginalu."
+}
