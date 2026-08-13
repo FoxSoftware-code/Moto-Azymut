@@ -8,6 +8,15 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Silnik offline buduje sie ze zrodel, wiec wchodzi tylko wtedy, gdy submoduly
+// sa zainicjowane (`git submodule update --init --recursive`). Warunkiem jest
+// obecnosc zrodel, a nie flaga: `git clone` bez --recursive ma dawac aplikacje
+// dzialajaca jak wczesniej, w kilka minut, a nie blad builda. UI mowi wtedy
+// wprost, ze ta wersja aplikacji nie ma silnika routingu - dokladnie tak samo
+// brak tippecanoe w pipelinie odbiera jedna warstwe mapy, a nie caly build.
+val valhallaSources = file("../../native/third_party/valhalla/CMakeLists.txt")
+val nativeEngine = valhallaSources.exists()
+
 android {
     namespace = "org.motorouter.moto_router"
     compileSdk = 36
@@ -30,6 +39,31 @@ android {
         // stad dolna granica SDK w pubspec.yaml.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        if (nativeEngine) {
+            externalNativeBuild {
+                cmake {
+                    // c++_static, bo .so jest jedyna biblioteka natywna w aplikacji
+                    // i nie ma z kim dzielic runtime'u C++.
+                    arguments += listOf("-DANDROID_STL=c++_static")
+                }
+            }
+            ndk {
+                // Bez armeabi-v7a: kafle routingu czyta sie przez mmap, a 32-bitowa
+                // przestrzen adresowa konczy sie na regionie wielkosci wojewodztwa.
+                // Telefon bez arm64 dostaje aplikacje bez silnika offline, nie awarie.
+                abiFilters += listOf("arm64-v8a")
+            }
+        }
+    }
+
+    if (nativeEngine) {
+        externalNativeBuild {
+            cmake {
+                path = file("../../native/valhalla_ffi/CMakeLists.txt")
+                version = "3.22.1"
+            }
+        }
     }
 
     buildTypes {

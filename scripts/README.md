@@ -23,6 +23,26 @@ kaflami „mapy krętości".
 | `poi_<region>.sqlite` | warstwa AI — źródło współrzędnych |
 | `geocode_<region>.sqlite` | geokoder instancji — wyszukiwarka miejsc |
 | graf GraphHoppera | buduje się przy pierwszym starcie kontenera |
+| `offline/valhalla_<region>.tar` | kafle routingu **na telefon** — trasa bez zasięgu |
+| `offline/curvy_corridors_<region>_mobile.sqlite` | korytarze na telefonie (bez geometrii) |
+
+### Kafle routingu Valhalli
+
+Krok jest **miękki**: bez dockera pipeline idzie dalej, a instancja po prostu
+nie ogłasza routingu offline. Wersja Valhalli jest przypięta w
+`app/native/VALHALLA_VERSION` — tym samym plikiem, co biblioteka natywna,
+bo format kafli zmienia się między wersjami minor, a rozjazd nie objawia
+się błędem: silnik wstaje i „nie zna żadnej drogi".
+
+Świadomie **bez `valhalla_build_admins`** — wymaga spatialite i bazy granic,
+a daje głównie komunikaty „wjeżdżasz do…". To jedna ze znanych różnic między
+trasą z instancji a trasą z telefonu.
+
+**Rozmiar decyduje o użyteczności.** Cała Polska w kaflach Valhalli to rząd
+1,5–2,5 GB — nie jest to plik do pobrania w terenie. Kafle routingu buduje
+się **per województwo** (`REGION=europe/poland/swietokrzyskie`), zgodnie
+z tym, jak i tak działa katalog regionów. Andora, dla skali: 3,3 MB danych
+OSM → 2,9 MB kafli, dziewięć sekund.
 
 ## `geocode_index.py` i `geocode_server.py`
 

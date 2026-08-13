@@ -87,22 +87,31 @@ zgasnąć po zmierzchu niezależnie od ustawienia systemu. Test pilnuje, że oba
 pliki mają identyczny zbiór warstw: droga dodana tylko do jasnego wariantu
 znika po zmroku i nikt tego nie zauważy przed pierwszą nocną trasą.
 
+## Warstwa natywna
+
+Silnik offline to Valhalla **ze źródeł, jako submoduł** — cztery symbole C
+nad `tyr::actor_t`, wołane przez `dart:ffi`. Gotowy AAR z Mavena byłby
+prostszy, ale to blob, którego F-Droid nie zbuduje.
+
+```
+git submodule update --init --recursive
+```
+
+Bez tego kroku aplikacja buduje się jak wcześniej, tylko bez silnika: Gradle
+sprawdza obecność źródeł, a ekran „Routing bez zasięgu" mówi wprost, że ta
+wersja aplikacji nie ma silnika. Szczegóły — w tym dlaczego protobuf buduje
+się dwa razy — są w [`native/README.md`](native/README.md).
+
 ## Co jeszcze nie działa
 
-- **biblioteka natywna silnika offline** — jedyne, czego brakuje do
-  domknięcia fazy 3. Cała warstwa Dart jest gotowa i przetestowana
-  (`ValhallaRoutingProvider`, budowanie zapytania, parser odpowiedzi,
-  tabela manewrów, mapowanie błędów, wybór silnika, UI). Zostaje:
-  - `app/native/valhalla_ffi/` — cztery symbole C nad `valhalla::tyr::actor_t`
-    (`create` / `route` / `free` / `destroy`), Valhalla jako submoduł
-    przypięty SHA, CMake z `ENABLE_SERVICES=OFF`, `ENABLE_HTTP=OFF`,
-    `ENABLE_DATA_TOOLS=OFF` (kafle budujemy na serwerze),
-  - `ValhallaFfiActor implements ValhallaActor` — uchwyt `actor_t` **nie jest
-    bezpieczny wątkowo**, więc powstaje w izolacie roboczej przez
-    `Isolate.spawn` i nigdy jej nie opuszcza; izolata UI dostaje sam string,
-  - krok `valhalla_build_tiles` + `valhalla_build_extract` w `build-data.sh`,
-  - podpięcie w `main.dart`: pole `_offlineRouting` czeka gotowe (dziś `null`,
-    więc kompozyt widzi sam `remote` i zachowuje się jak wcześniej).
+- **silnik offline nie był uruchomiony na fizycznym urządzeniu.** Biblioteka
+  natywna buduje się (arm64, 7,0 MB po strippingu) i liczy trasę z kafli
+  Andory, ale sprawdzone to zostało na maszynie budującej, nie na telefonie.
+  Nieznane zostaje: czas `dlopen`, czas startu aktora na tarze wielkości
+  województwa i zużycie pamięci przy pętli z ośmioma kandydatami.
+- **iOS nie ma zbudowanego `xcframework`.** `app/native/build_ios.sh`
+  i `valhalla_ffi.podspec` są napisane, ale nikt ich nie uruchomił — na
+  telefonie z jabłkiem routing offline jeszcze nie działał.
 - nawigacja nie była jeszcze uruchomiona **na fizycznym urządzeniu**;
   logika ma testy, kanały w Kotlinie i Swifcie (lokalizacja, linki, usługa
   pierwszoplanowa) nie — CI je kompiluje, ale nie uruchamia

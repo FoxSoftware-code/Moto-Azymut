@@ -16,6 +16,7 @@ import 'src/data/profile_assets.dart';
 import 'src/data/region_store.dart';
 import 'src/data/regions_client.dart';
 import 'src/data/settings_store.dart';
+import 'src/data/valhalla_config.dart';
 import 'src/group/group_controller.dart';
 import 'src/group/group_page.dart';
 import 'src/group/group_scanner_page.dart';
@@ -25,6 +26,7 @@ import 'src/navigation/position_source.dart';
 import 'src/navigation/tts_speaker.dart';
 import 'src/planner/planner_model.dart';
 import 'src/planner/planner_page.dart';
+import 'src/routing/valhalla_ffi_actor.dart';
 import 'src/settings/ai_page.dart';
 import 'src/settings/appearance_page.dart';
 import 'src/settings/instance_page.dart';
@@ -65,10 +67,20 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
   /// ekrany pchamy kluczem.
   final GlobalKey<NavigatorState> _navigator = GlobalKey<NavigatorState>();
 
-  /// Silnik routingu na telefonie. `null`, dopóki warstwa natywna nie
-  /// zostanie podpięta (kroki 8-10 fazy 3) — do tego czasu kompozyt widzi
-  /// sam `remote` i zachowuje się dokładnie jak wcześniej.
+  /// Silnik routingu na telefonie. `null`, dopóki nie ma czym liczyć:
+  /// bez biblioteki natywnej (aplikacja zbudowana bez submodułów) albo
+  /// bez pobranego pliku routingu. Kompozyt widzi wtedy sam `remote`.
   RoutingProvider? _offlineRouting;
+
+  /// Aktor trzymający uchwyt Valhalli w izolacie roboczej. Przypisany do
+  /// **jednego** pliku kafli — zmiana regionu znaczy nowego aktora.
+  ValhallaFfiActor? _actor;
+  String? _actorGraphPath;
+
+  /// Czy ta wersja aplikacji w ogóle ma bibliotekę natywną. Liczone raz:
+  /// to nie zmienia się w trakcie życia procesu, a odpowiedź jest inna
+  /// niż „nie pobrałeś pliku routingu” i UI musi je rozróżniać.
+  late final bool _hasNativeEngine = ValhallaFfiActor.libraryAvailable();
 
   /// Korytarze widziane przez planer. Warstwa pośrednia, bo źródło zmienia
   /// się w trakcie życia planera (przełączony region, dociągnięta baza),
@@ -177,6 +189,7 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
     _group?.dispose();
     unawaited(_groupTransport?.close());
     _corridorSource.close();
+    _actor?.dispose();
     _regions?.dispose();
     super.dispose();
   }
@@ -196,6 +209,7 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
       setState(() => _regions = store);
       final instance = _instance;
       _refreshCorridors(instance);
+      unawaited(_refreshOfflineEngine());
       if (instance != null) unawaited(_loadTiles(instance));
     } on Object catch (_) {
       // Brak dostępu do katalogu = brak trybu offline. Reszta działa.
@@ -639,7 +653,7 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
     await navigator.push(MaterialPageRoute<void>(
       builder: (_) => OfflineRoutingPage(
         mode: widget.settings.routingMode,
-        hasEngine: _offlineRouting != null,
+        hasEngine: _hasNativeEngine,
         regionsWithGraph: [
           for (final r in _regions?.coverageFor(RegionKind.graph) ?? const [])
             r.name,
@@ -746,6 +760,62 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
     // Poza samym przelaczeniem regionu doszlo tez pobieranie: uzytkownik
     // mogl dociagnac baze korytarzy do regionu, ktory juz byl aktywny.
     _refreshCorridors(instance);
+    final hadEngine = _offlineRouting != null;
+    await _refreshOfflineEngine();
+    if (!mounted) return;
+    // Planer dostaje kompozyt raz, przy budowie, wiec pojawienie sie (albo
+    // zniknieciu) silnika musi go przebudowac - inaczej pobrany wlasnie plik
+    // routingu zaczalby dzialac dopiero po restarcie aplikacji.
+    if ((_offlineRouting != null) != hadEngine) _rebuildPlanner(instance);
+  }
+
+  /// Ustawia silnik na telefonie pod aktualnie wybrany region.
+  ///
+  /// Idempotentne, bo wołane z kilku miejsc: ten sam plik kafli i żywy
+  /// aktor znaczą, że nie ma czego robić. Awaria jest **cicha** — ekran
+  /// „Routing bez zasięgu” i tak pokazuje stan, a wyskakujący komunikat
+  /// przy starcie aplikacji mówiłby o czymś, o co nikt w tej chwili
+  /// nie prosił.
+  Future<void> _refreshOfflineEngine() async {
+    final path = _hasNativeEngine ? _localFile(RegionKind.graph) : null;
+    if (path == null) {
+      _stopOfflineEngine();
+      if (mounted) setState(() {});
+      return;
+    }
+    if (path == _actorGraphPath && (_actor?.ready ?? false)) return;
+
+    _stopOfflineEngine();
+    try {
+      final config = await const ValhallaConfig().forTiles(path);
+      final actor = await ValhallaFfiActor.start(configJson: config);
+      final profiles = await const ProfileAssets().loadOffline();
+      if (!mounted) {
+        actor.dispose();
+        return;
+      }
+      setState(() {
+        _actor = actor;
+        _actorGraphPath = path;
+        _offlineRouting = ValhallaRoutingProvider(
+          actor: actor,
+          offlineProfiles: profiles,
+          // Ksztaltowanie krętością bierze **zmienne** źródło korytarzy:
+          // dociągnięta baza ma działać bez restartu silnika.
+          shaper: CorridorRouteShaper(source: _corridorSource),
+        );
+      });
+    } on Object catch (_) {
+      _stopOfflineEngine();
+      if (mounted) setState(() {});
+    }
+  }
+
+  void _stopOfflineEngine() {
+    _actor?.dispose();
+    _actor = null;
+    _actorGraphPath = null;
+    _offlineRouting = null;
   }
 
   @override

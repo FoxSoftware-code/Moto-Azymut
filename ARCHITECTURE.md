@@ -69,7 +69,7 @@ Implementacje (✓ = zrobione):
 | RoutingProvider | `RemoteGraphHopper` ✓ | wszystkie | 1 |
 | RoutingProvider | `ValhallaRoutingProvider` ✓ (warstwa Dart) | wszystkie | 3 |
 | RoutingProvider | `CompositeRoutingProvider` ✓ (wybór silnika) | wszystkie | 3 |
-| ValhallaActor | `ValhallaFfiActor` (`dart:ffi`) | Android, potem iOS | 3 / 5 |
+| ValhallaActor | `ValhallaFfiActor` ✓ (`dart:ffi`, izolata robocza) | Android (arm64); iOS bez zbudowanego xcframework | 3 |
 | CorridorSource | `HttpCorridorSource` ✓ (instancja `/corridors`) | wszystkie | 3 |
 | CorridorSource | `SqliteCorridorSource` ✓ (baza na telefonie) | wszystkie | 3 |
 | AiProvider | `OpenAiCompatibleProvider` ✓ | wszystkie | 4 |
@@ -729,7 +729,7 @@ w środowisku open source.
 | 0 | Pipeline danych, docker-compose, CI, licencje, CONTRIBUTING | **gotowe** |
 | 1 | Mapa + waypointy + routing zdalny + 5 profili + eksport GPX | **gotowe** (kafle → faza 2) |
 | 2 | Nawigacja, TTS PL, offline PMTiles, mapa krętości | **gotowe** — nawigacja, TTS, kafle, mapa krętości, pobieranie regionów z wznawianiem |
-| 3 | Generator pętli, offline routing | generator wpięty w UI (trzy warianty); korytarze **na urządzeniu** (`SqliteCorridorSource`); cała warstwa Dart routingu offline gotowa i przetestowana (profile, kształtowanie trasy korytarzami, zapytanie/odpowiedź Valhalli, wybór silnika, UI). **Zostaje warstwa natywna**: `libvalhalla_ffi.so` i `ValhallaFfiActor` |
+| 3 | Generator pętli, offline routing | **gotowe** — generator wpięty w UI (trzy warianty); korytarze **na urządzeniu**; cała warstwa Dart; `libvalhalla_ffi.so` z Valhalli ze źródeł (submoduł, arm64, 7,0 MB po strippingu) i `ValhallaFfiActor` w izolacie roboczej; kafle routingu w `build-data.sh`. **Nie uruchomione na fizycznym urządzeniu**, iOS bez zbudowanego xcframework |
 | 4 | Warstwa AI, udostępnianie tras linkiem | **gotowe** — planowanie zdaniem (`/ai` + `/poi`), link z planem, otwieranie linku z systemu |
 | 5 | Jazda w grupie, start prac nad iOS | **gotowe** — grupa po MQTT (ekran, znaczniki na obu mapach, alerty głosem, zaproszenie linkiem i kodem QR ze skanerem), pozycja przy zgaszonym ekranie na obu platformach; iOS ma komplet kanałów platformowych i buduje się w CI. **Nie sprawdzone na fizycznych urządzeniach** |
 

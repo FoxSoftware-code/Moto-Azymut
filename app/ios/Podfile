@@ -33,6 +33,15 @@ target 'Runner' do
   use_frameworks!
 
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
+
+  # Silnik offline wchodzi tylko wtedy, gdy xcframework zostal zbudowany
+  # (app/native/build_ios.sh). Warunek jest po to, zeby `pod install` i CI
+  # dzialaly na swiezym klonie - aplikacja bez silnika to poprawna aplikacja,
+  # ktora mowi wprost, ze tras bez zasiegu nie policzy.
+  if File.exist?(File.join(__dir__, 'valhalla_ffi.xcframework'))
+    pod 'valhalla_ffi', :path => '.'
+  end
+
   target 'RunnerTests' do
     inherit! :search_paths
   end

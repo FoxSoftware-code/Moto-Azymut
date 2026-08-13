@@ -47,6 +47,46 @@ java -Xmx4g -jar planetiler.jar \
 echo "==> Graf GH zbuduje sie przy starcie kontenera (tryb flexible)"
 echo "    Pamietaj: BEZ contraction hierarchies - inaczej custom models nie dzialaja."
 
+# --- 3b. Kafle routingu Valhalli (offline) -----------------------------------
+# Plik, ktory pobiera telefon, zeby liczyc trase bez zasiegu. Krok jest MIEKKI:
+# bez dockera pipeline idzie dalej, a instancja po prostu nie oglasza routingu
+# offline (sekcja 8 i regions_index.py sprawdzaja obecnosc pliku). Tak samo
+# zachowuje sie brak tippecanoe przy mapie kretosci.
+#
+# Wersja jest przypieta razem z biblioteka natywna w app/native/VALHALLA_VERSION:
+# format kafli zmienia sie miedzy wersjami minor, a rozjazd nie objawia sie
+# bledem - silnik wstaje i "nie zna zadnej drogi".
+VALHALLA_VER="$(sed -n 's/^TAG=//p' "$HERE/../app/native/VALHALLA_VERSION")"
+if command -v docker >/dev/null && [ -n "$VALHALLA_VER" ]; then
+  echo "==> Kafle routingu Valhalli ($VALHALLA_VER)"
+  VALHALLA_IMG="ghcr.io/valhalla/valhalla:${VALHALLA_VER}"
+  valhalla() {
+    # $PWD, nie $DATA_DIR: skrypt jest juz w katalogu danych, a domyslna wartosc
+    # DATA_DIR zawiera ".." - docker nie zamontuje sciezki, ktorej sam nie rozwinie.
+    docker run --rm -v "$PWD:/data" -w /data --entrypoint "$1" "$VALHALLA_IMG" "${@:2}"
+  }
+
+  # Konfiguracja BUDOWANIA kafli. Pokretla profili (motorcycle) tu nie wchodza -
+  # sa w profiles/offline/*.json i ida do zapytania, nie do konfiguracji silnika.
+  valhalla valhalla_build_config \
+    --mjolnir-tile-dir /data/valhalla_tiles \
+    --mjolnir-tile-extract "/data/offline/valhalla_${NAME}.tar" \
+    > valhalla.json
+
+  # Swiadomie BEZ valhalla_build_admins: wymaga spatialite i bazy granic, a daje
+  # glownie komunikaty "wjezdzasz do..." i czesc regul krajowych. To jedna ze
+  # znanych roznic miedzy trasa z instancji a trasa z telefonu.
+  valhalla valhalla_build_tiles -c /data/valhalla.json "/data/${NAME}-latest.osm.pbf"
+  valhalla valhalla_build_extract -c /data/valhalla.json -v
+
+  # Katalog kafli wazy drugie tyle, co tar, i po spakowaniu nie jest do niczego
+  # potrzebny - telefon czyta wylacznie archiwum, przez mmap.
+  [ -n "${KEEP_VALHALLA_TILES:-}" ] || rm -rf valhalla_tiles
+  ls -lh "offline/valhalla_${NAME}.tar"
+else
+  echo "    (brak dockera - pomijam kafle routingu offline)"
+fi
+
 # --- 4. Korytarze krete ------------------------------------------------------
 # Wyciaga z OSM odcinki o niskiej sinuosity i zapisuje do SQLite z R-tree.
 # Sluzy generatorowi petli ORAZ warstwie wizualnej "mapa kretosci".

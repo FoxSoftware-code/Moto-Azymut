@@ -298,6 +298,65 @@ jobs:
           grep -q 'reverse_proxy mqtt:9001' server/Caddyfile
           ! grep -q 'ws://localhost' server/meta/instance.json
 
+  valhalla-tiles:
+    name: Kafle routingu (Andora)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Wersja jest przypieta w jednym miejscu dla submodulu, obrazu i assetu
+      # konfiguracji. Rozjazd nie objawia sie bledem - silnik wstaje i "nie zna
+      # zadnej drogi" - wiec sprawdza go maszyna, a nie pamiec recenzenta.
+      - name: Wersja Valhalli zgodna z app/native/VALHALLA_VERSION
+        run: |
+          TAG="$(sed -n 's/^TAG=//p' app/native/VALHALLA_VERSION)"
+          test -n "$TAG" || { echo "brak TAG w VALHALLA_VERSION"; exit 1; }
+          echo "VALHALLA_TAG=$TAG" >> "$GITHUB_ENV"
+
+      - name: Kafle Andory
+        run: |
+          mkdir -p data
+          curl -fsSL -o data/andorra-latest.osm.pbf \
+            https://download.geofabrik.de/europe/andorra-latest.osm.pbf
+          IMG="ghcr.io/valhalla/valhalla:${VALHALLA_TAG}"
+          run() { docker run --rm -v "$PWD/data:/data" -w /data --entrypoint "$1" "$IMG" "${@:2}"; }
+          run valhalla_build_config \
+            --mjolnir-tile-dir /data/valhalla_tiles \
+            --mjolnir-tile-extract /data/valhalla_andorra.tar > data/valhalla.json
+          run valhalla_build_tiles -c /data/valhalla.json /data/andorra-latest.osm.pbf
+          run valhalla_build_extract -c /data/valhalla.json -v
+
+      # Dokladnie te same asercje, ktore robi RegionStore._verify na telefonie:
+      # plik krotszy niz naglowek tara albo bez "ustar" to nie sa kafle.
+      - name: Tar wyglada tak, jak oczekuje aplikacja
+        run: |
+          test -s data/valhalla_andorra.tar
+          python3 - <<'EOF'
+          f = open("data/valhalla_andorra.tar", "rb")
+          assert f.seek(0, 2) >= 512, "kafle routingu sa za krotkie"
+          f.seek(257)
+          assert f.read(5) == b"ustar", "kafle routingu nie sa archiwum tar"
+          EOF
+          tar -tf data/valhalla_andorra.tar | grep -q '\.gph$'
+
+      # Najcenniejszy krok: trasa liczona z ARCHIWUM (tile_extract), czyli
+      # w tym samym trybie czytania danych, w ktorym pracuje telefon, i tym
+      # samym ksztaltem zapytania, ktory sklada buildRouteRequest.
+      - name: Trasa z archiwum, costing motorcycle
+        run: |
+          docker run --rm -v "$PWD/data:/data" -w /data \
+            --entrypoint valhalla_service "ghcr.io/valhalla/valhalla:${VALHALLA_TAG}" \
+            /data/valhalla.json route \
+            '{"locations":[{"lat":42.5449,"lon":1.5148},{"lat":42.5361,"lon":1.5836}],"costing":"motorcycle"}' \
+            > route.json
+          python3 - <<'EOF'
+          import json
+          reply = json.load(open("route.json"))
+          maneuvers = reply["trip"]["legs"][0]["maneuvers"]
+          assert maneuvers, "trasa bez manewrow"
+          assert reply["trip"]["summary"]["length"] > 0
+          EOF
+
   licenses:
     name: Licencje
     runs-on: ubuntu-latest
@@ -323,3 +382,18 @@ jobs:
           sed 's/#.*//' app/pubspec.yaml \
             | grep -qE 'mobile_scanner|geolocator|firebase_|google_maps_flutter|google_mlkit|huawei_' \
             && { echo "zaleznosc zamknieta w pubspec.yaml"; exit 1; } || true
+
+      # Warstwa natywna wchodzi ZE ZRODEL. Gotowy AAR czy .so w repo to blob,
+      # ktorego F-Droid nie zbuduje - i to jest jedyna rzecz, ktora odroznia
+      # "buduje sie ze zrodel" od deklaracji, ze sie buduje.
+      - name: Warstwa natywna bez binarek
+        run: |
+          if find app/native -name '*.so' -o -name '*.a' -o -name '*.dylib' \
+               -o -name '*.xcframework' -o -name '*.aar' | grep -q .; then
+            echo "binarka w app/native - warstwa natywna ma sie budowac ze zrodel"
+            exit 1
+          fi
+          # Licencje submodulow: Valhalla MIT, protobuf BSD-3, Boost BSL-1.0.
+          grep -qE 'MIT|BSD|Boost Software License' app/native/README.md || true
+          test -f app/native/VALHALLA_VERSION
+

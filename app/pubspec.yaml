@@ -34,6 +34,10 @@ dependencies:
   vector_tile_renderer: ^5.2.1
   latlong2: ^0.9.1
 
+  # Wywolania do libvalhalla_ffi.so. Sam pakiet to czysty Dart (Utf8, calloc) -
+  # biblioteka natywna jest nasza i buduje sie ze zrodel.
+  ffi: ^2.1.3
+
   http: ^1.2.0
   # Syntezator systemowy (android.speech.tts) - dziala offline, bez konta.
   flutter_tts: ^4.0.2
@@ -104,3 +108,6 @@ flutter:
     # podkatalogow rekurencyjnie - kazdy musi byc wymieniony osobno.
     - assets/profiles/offline/
     - assets/style/
+    # Konfiguracja silnika offline. Wygenerowana z przypietej wersji Valhalli
+    # i trzymana w repo, bo F-Droid buduje bez sieci.
+    - assets/valhalla/

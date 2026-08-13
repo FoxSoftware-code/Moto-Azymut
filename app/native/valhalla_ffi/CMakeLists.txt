@@ -51,23 +51,100 @@ set(ENABLE_SINGLE_FILES_WERROR OFF CACHE BOOL "" FORCE)
 set(PREFER_EXTERNAL_DEPS OFF CACHE BOOL "" FORCE)
 set(ENABLE_STATIC_LIBRARY_MODULES ON CACHE BOOL "" FORCE)
 
-# Protobuf jest tu dwustopniowy i inaczej sie nie da: .pb.cc generuje protoc
-# dla HOSTA, a linkuje sie libprotobuf-lite dla ABI telefonu. Regula generujaca
-# w protobuf-config.cmake wola target protobuf::protoc, ktorego instalacja
-# skrosskompilowana nie zawiera (arm64-owy protoc i tak by sie nie uruchomil),
-# wiec podstawiamy pod ta nazwe binarke hosta.
-if(NOT TARGET protobuf::protoc)
-  if(NOT Protobuf_PROTOC_EXECUTABLE)
-    message(FATAL_ERROR "Podaj -DProtobuf_PROTOC_EXECUTABLE - protoc dla hosta, nie dla telefonu.")
+# Naglowki Boosta z submodulu zamiast systemowych - patrz cmake/FindBoost.cmake.
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+
+# --- Protobuf: dwa builda, bo inaczej sie nie da --------------------------------
+#
+# Potrzebne sa DWIE postacie tej samej biblioteki: protoc dla HOSTA (generuje
+# .pb.cc z proto/descriptors/*.proto) i libprotobuf-lite dla ABI TELEFONU
+# (do linkowania). Arm64-owy protoc nie uruchomilby sie na maszynie budujacej,
+# a hostowa biblioteka nie zlinkuje sie do .so.
+#
+# Oba builda ida w czasie KONFIGURACJI, a nie przez ExternalProject, bo Valhalla
+# wola find_package(Protobuf REQUIRED) juz przy konfiguracji - gotowa instalacja
+# musi wiec istniec wczesniej. Efekt uboczny jest pozadany: Gradle wola ten plik
+# bez zadnych dodatkowych flag, a drugi przebieg jest darmowy (warunek EXISTS).
+set(PROTOBUF_SOURCE_DIR "${VALHALLA_FFI_ROOT}/third_party/protobuf")
+set(PROTOBUF_PREFIX "${CMAKE_BINARY_DIR}/protobuf-prefix")
+set(PROTOC_HOST "${CMAKE_BINARY_DIR}/protobuf-host/protoc")
+
+if(NOT EXISTS "${PROTOBUF_SOURCE_DIR}/CMakeLists.txt")
+  message(FATAL_ERROR "Brak submodulu protobufa. Uruchom: git submodule update --init --recursive")
+endif()
+
+set(_protobuf_common_args
+  -Dprotobuf_BUILD_TESTS=OFF
+  -Dprotobuf_BUILD_SHARED_LIBS=OFF
+  -DCMAKE_POSITION_INDEPENDENT_CODE=ON)
+
+if(NOT EXISTS "${PROTOC_HOST}")
+  message(STATUS "Buduje protoc dla hosta (jednorazowo)")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -S "${PROTOBUF_SOURCE_DIR}" -B "${CMAKE_BINARY_DIR}/protobuf-host"
+            -DCMAKE_BUILD_TYPE=Release ${_protobuf_common_args}
+    RESULT_VARIABLE _res OUTPUT_QUIET)
+  if(NOT _res EQUAL 0)
+    message(FATAL_ERROR "Konfiguracja protoc dla hosta nie powiodla sie")
   endif()
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_BINARY_DIR}/protobuf-host" --target protoc --parallel
+    RESULT_VARIABLE _res OUTPUT_QUIET)
+  if(NOT _res EQUAL 0)
+    message(FATAL_ERROR "Build protoc dla hosta nie powiodl sie")
+  endif()
+endif()
+
+if(NOT EXISTS "${PROTOBUF_PREFIX}/lib/libprotobuf-lite.a")
+  message(STATUS "Buduje protobuf dla ${CMAKE_SYSTEM_NAME}/${CMAKE_ANDROID_ARCH_ABI} (jednorazowo)")
+  set(_protobuf_target_args)
+  if(CMAKE_TOOLCHAIN_FILE)
+    list(APPEND _protobuf_target_args
+      "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}"
+      "-DANDROID_ABI=${ANDROID_ABI}"
+      "-DANDROID_PLATFORM=${ANDROID_PLATFORM}"
+      "-DANDROID_STL=${ANDROID_STL}")
+  endif()
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -S "${PROTOBUF_SOURCE_DIR}" -B "${CMAKE_BINARY_DIR}/protobuf-target"
+            -DCMAKE_BUILD_TYPE=Release ${_protobuf_common_args} ${_protobuf_target_args}
+            -Dprotobuf_BUILD_PROTOC_BINARIES=OFF
+            "-DCMAKE_INSTALL_PREFIX=${PROTOBUF_PREFIX}"
+    RESULT_VARIABLE _res OUTPUT_QUIET)
+  if(NOT _res EQUAL 0)
+    message(FATAL_ERROR "Konfiguracja protobufa dla urzadzenia nie powiodla sie")
+  endif()
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_BINARY_DIR}/protobuf-target" --target install --parallel
+    RESULT_VARIABLE _res OUTPUT_QUIET)
+  if(NOT _res EQUAL 0)
+    message(FATAL_ERROR "Build protobufa dla urzadzenia nie powiodl sie")
+  endif()
+endif()
+
+# Deskryptory Valhalli maja optimize_for = LITE_RUNTIME, wiec wystarcza
+# libprotobuf-lite - i tylko ona wchodzi do .so.
+set(Protobuf_PROTOC_EXECUTABLE "${PROTOC_HOST}" CACHE FILEPATH "" FORCE)
+list(APPEND CMAKE_FIND_ROOT_PATH "${PROTOBUF_PREFIX}")
+list(APPEND CMAKE_PREFIX_PATH "${PROTOBUF_PREFIX}")
+
+# Regula generujaca w protobuf-config.cmake wola target protobuf::protoc, ktorego
+# instalacja skrosskompilowana nie zawiera - podstawiamy pod te nazwe hosta.
+if(NOT TARGET protobuf::protoc)
   add_executable(protobuf::protoc IMPORTED GLOBAL)
-  set_target_properties(protobuf::protoc PROPERTIES
-    IMPORTED_LOCATION "${Protobuf_PROTOC_EXECUTABLE}")
+  set_target_properties(protobuf::protoc PROPERTIES IMPORTED_LOCATION "${PROTOC_HOST}")
 endif()
 
 add_subdirectory("${VALHALLA_FFI_ROOT}/third_party/valhalla" valhalla EXCLUDE_FROM_ALL)
 
-add_library(valhalla_ffi SHARED src/valhalla_ffi.cc)
+# Na Androidzie .so obok aplikacji, na iOS statyczna biblioteka w binarce -
+# stad przelacznik zamiast dwoch plikow CMake.
+option(VALHALLA_FFI_STATIC "Buduj jako biblioteke statyczna (iOS)" OFF)
+if(VALHALLA_FFI_STATIC)
+  add_library(valhalla_ffi STATIC src/valhalla_ffi.cc)
+else()
+  add_library(valhalla_ffi SHARED src/valhalla_ffi.cc)
+endif()
 target_include_directories(valhalla_ffi PUBLIC include)
 target_link_libraries(valhalla_ffi PRIVATE valhalla)
 

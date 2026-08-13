@@ -3,7 +3,8 @@
 Otwarty planer i nawigacja tras motocyklowych. Kręte drogi, boczne asfalty,
 szutry. Dane z OpenStreetMap. Działa offline. Bez kont, bez śledzenia.
 
-**Status: faza 5 zamknięta — grupa jedzie razem i widzi się nawzajem.**
+**Status: fazy 0–5 zamknięte — trasa liczy się też bez zasięgu, a grupa
+jedzie razem i widzi się nawzajem. Przed pierwszą trasą w terenie.**
 Stoi pipeline danych, stos serwerowy i aplikacja: kafle z własnej
 instancji albo z regionu pobranego na telefon, mapa krętości jako warstwa
 do włączenia, pięć profili, dwa suwaki strojenia, pętle w trzech wariantach
@@ -21,8 +22,9 @@ do kieszeni, znikałby reszcie po półtorej minuty.
 Pobrany region daje mapę, kafle routingu i bazę krętych korytarzy —
 każde do pobrania osobno, bo graf waży kilkakrotnie więcej niż reszta.
 Korytarze działają na urządzeniu, więc pętle snapują do krętych dróg
-bez zasięgu. **Zostaje warstwa natywna silnika** (`libvalhalla_ffi.so`) —
-cała logika routingu offline po stronie Darta jest gotowa i przetestowana.
+bez zasięgu. Silnik na telefonie to Valhalla zbudowana ze źródeł
+(`libvalhalla_ffi.so`, submoduł przypięty SHA), wołana przez `dart:ffi`
+z izolaty roboczej — na fizycznym telefonie jeszcze nie jeździła.
 
 Trasa policzona na telefonie **różni się** od tej z instancji: silnik
 offline nie zna krętości dróg, więc zakręty biorą się z bazy korytarzy.

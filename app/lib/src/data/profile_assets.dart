@@ -26,4 +26,21 @@ class ProfileAssets {
     }
     return profiles;
   }
+
+  /// Odpowiedniki profili dla silnika na telefonie.
+  ///
+  /// Osobna metoda, a nie pole w [RouteProfile], bo to są **inne** liczby:
+  /// pokrętła Valhalli tylko przybliżają custom model GraphHoppera i każdy
+  /// profil niesie własne zdanie o tym, czym się to różni
+  /// ([OfflineProfile.difference]). Walidator w CI pilnuje, żeby komplet
+  /// się zgadzał z `profiles/offline/`.
+  Future<Map<String, OfflineProfile>> loadOffline() async {
+    final loader = bundle ?? rootBundle;
+    final profiles = <String, OfflineProfile>{};
+    for (final id in ids) {
+      final source = await loader.loadString('assets/profiles/offline/$id.json');
+      profiles[id] = OfflineProfile.fromJsonString(id, source);
+    }
+    return profiles;
+  }
 }

@@ -1,0 +1,80 @@
+# Build warstwy natywnej silnika offline.
+#
+# Osobny workflow, a nie krok w "Aplikacja Flutter", bo to jest inna skala
+# czasu: Valhalla plus protobuf pod NDK to kilkanascie minut na ABI. Doklejone
+# do kazdego PR-a zabiloby petle zwrotna, a zmienia sie raz na kwartal - przy
+# podniesieniu wersji Valhalli albo zmianie samej skorupy.
+name: Warstwa natywna
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "app/native/**"
+      - ".github/workflows/native.yml"
+  pull_request:
+    paths:
+      - "app/native/**"
+      - ".github/workflows/native.yml"
+  schedule:
+    # Raz w tygodniu, zeby zgnilizna zaleznosci wyszla w poniedzialek rano,
+    # a nie w dniu wydania.
+    - cron: "0 4 * * 1"
+
+jobs:
+  android:
+    name: libvalhalla_ffi.so (arm64-v8a)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Wersja NDK zgodna z Gradle'em
+        run: |
+          NDK_VER="$(sed -n 's/.*ndkVersion = "\(.*\)".*/\1/p' app/android/app/build.gradle.kts)"
+          echo "NDK_VERSION=$NDK_VER" >> "$GITHUB_ENV"
+          echo "buduje NDK $NDK_VER"
+
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r27
+
+      # Klucz cache'a wiaze wersje Valhalli ze skorupa: podniesienie jednej
+      # albo drugiej ma unmiewazniac cache, a zmiana Darta - nie.
+      - name: Cache buildu natywnego
+        uses: actions/cache@v4
+        with:
+          path: build-arm64
+          key: native-arm64-${{ hashFiles('app/native/VALHALLA_VERSION', 'app/native/valhalla_ffi/**') }}
+
+      - name: Build
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          cmake -S app/native/valhalla_ffi -B build-arm64 \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 \
+            -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-arm64 --target valhalla_ffi --parallel
+
+      # Dwie asercje, obie o regresji, ktora inaczej wychodzi dopiero przy
+      # publikacji: rozmiar .so i to, ze na zewnatrz widac wylacznie kontrakt.
+      - name: Rozmiar i symbole
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          STRIP="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          NM="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          cp build-arm64/libvalhalla_ffi.so /tmp/stripped.so
+          "$STRIP" /tmp/stripped.so
+          SIZE_MB=$(( $(stat -c %s /tmp/stripped.so) / 1024 / 1024 ))
+          echo "libvalhalla_ffi.so: ${SIZE_MB} MB po strippingu"
+          test "$SIZE_MB" -le 20 || { echo "biblioteka urosla powyzej 20 MB"; exit 1; }
+
+          SYMBOLS=$("$NM" -D --defined-only /tmp/stripped.so \
+            | awk '$2 == "T" {print $3}' | sort | tr '\n' ' ')
+          EXPECTED="valhalla_ffi_create valhalla_ffi_destroy valhalla_ffi_free valhalla_ffi_route "
+          test "$SYMBOLS" = "$EXPECTED" || {
+            echo "publiczne symbole rozjechaly sie z naglowkiem: $SYMBOLS"; exit 1; }
