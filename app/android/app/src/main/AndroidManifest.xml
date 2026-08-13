@@ -4,6 +4,20 @@
     <!-- Nawigacja. Lokalizacja nigdzie nie jest wysylana ani zapisywana. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-feature android:name="android.hardware.location.gps" android:required="false"/>
+    <!-- Skanowanie zaproszen do grupy. Kamera NIE jest wymagana do instalacji:
+         zaproszenie mozna tez wkleic linkiem, a telefon bez aparatu ma dostac
+         te droge, a nie odmowe ze sklepu. -->
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <!-- Pozycja przy zgaszonym ekranie: usluga pierwszoplanowa ze stalym
+         powiadomieniem. ACCESS_BACKGROUND_LOCATION celowo NIE ma - usluga
+         startuje z pierwszego planu, wiec Android go nie wymaga, a to jedno
+         uprawnienie mniej do audytu przed F-Droidem. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
+    <!-- Od API 33. Bez niej usluga i tak dziala, tylko bez widocznego
+         powiadomienia - dlatego pytamy, ale nie blokujemy na tym grupy. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 
     <application
         android:label="moto-router"
@@ -39,8 +53,17 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="motorouter" android:host="plan"/>
+                <!-- Zaproszenie do grupy. Ten sam schemat, inny host: caly
+                     ladunek (adres brokera, temat, termin waznosci) siedzi we
+                     fragmencie, wiec tak samo nie ma czego hostowac. Rozdzial
+                     robi Dart po hoscie - patrz _onLink w main.dart. -->
+                <data android:scheme="motorouter" android:host="grupa"/>
             </intent-filter>
         </activity>
+        <service
+            android:name=".LocationService"
+            android:exported="false"
+            android:foregroundServiceType="location"/>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

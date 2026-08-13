@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:moto_core/moto_core.dart';
@@ -15,13 +16,21 @@ import 'src/data/profile_assets.dart';
 import 'src/data/region_store.dart';
 import 'src/data/regions_client.dart';
 import 'src/data/settings_store.dart';
+import 'src/group/group_controller.dart';
+import 'src/group/group_page.dart';
+import 'src/group/group_scanner_page.dart';
+import 'src/group/mqtt_group_transport.dart';
 import 'src/map/map_style.dart';
+import 'src/navigation/position_source.dart';
+import 'src/navigation/tts_speaker.dart';
 import 'src/planner/planner_model.dart';
 import 'src/planner/planner_page.dart';
 import 'src/settings/ai_page.dart';
+import 'src/settings/appearance_page.dart';
 import 'src/settings/instance_page.dart';
 import 'src/settings/offline_routing_page.dart';
 import 'src/settings/regions_page.dart';
+import 'src/ui/ui.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -82,6 +91,15 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
   MapStyle? _curvyStyle;
   bool _loadingProfiles = false;
 
+  /// Czy trwa odtwarzanie zapamiętanej instancji przy starcie. Osobno od
+  /// [_loadingProfiles], bo to jest stan **przed** pierwszym ekranem, a nie
+  /// przełączanie instancji w działającej aplikacji.
+  late bool _restoring = widget.settings.instanceUrl != null;
+
+  /// Powód, dla którego mimo zapamiętanego adresu stoimy na ekranie
+  /// instancji. `null`, gdy nikt nie próbował albo się udało.
+  String? _restoreError;
+
   /// Warstwa ostrzeżeń. Pusta, dopóki się nie wczyta albo gdy instancja
   /// jej nie ma — planowanie działa tak samo, po prostu bez fotoradarów.
   List<Hazard> _hazardList = const [];
@@ -95,6 +113,14 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
   final StreamController<String> _links = StreamController<String>.broadcast();
   StreamSubscription<String>? _linkSub;
 
+  /// Jazda w grupie. Właścicielem jest **ten** stan, a nie planer — z tego
+  /// samego powodu, dla którego trzyma tu planer i strumień linków: grupa ma
+  /// przeżyć przejście planer → ekran jazdy → planer, a kontroler stworzony
+  /// w [PlannerPage] ginąłby przy każdym wejściu w nawigację.
+  GroupController? _group;
+  MqttGroupTransport? _groupTransport;
+  GroupInvite? _invite;
+
   /// Link, który przyszedł, zanim planer stanął (brak instancji, wczytywanie
   /// profili). Czeka zamiast zniknąć — trafienie w link bez skonfigurowanej
   /// instancji jest typowym pierwszym kontaktem z aplikacją.
@@ -106,6 +132,7 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
     unawaited(_openRegionStore());
     _linkSub = widget.incomingLinks.links().listen(_onLink);
     unawaited(_takeInitialLink());
+    if (_restoring) unawaited(_restoreInstance());
   }
 
   Future<void> _takeInitialLink() async {
@@ -113,7 +140,16 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
     if (link != null && mounted) _onLink(link);
   }
 
+  /// Zaproszenie do grupy i plan trasy przychodzą tym samym kanałem — patrz
+  /// [isGroupLink] po powód, dla którego rozstrzyga o tym host.
   void _onLink(String link) {
+    if (isGroupLink(link)) {
+      final invite = GroupInvite.tryParse(link);
+      if (invite != null) {
+        unawaited(_joinGroup(invite));
+        return;
+      }
+    }
     if (!_links.hasListener) {
       _pendingLink = link;
       return;
@@ -138,6 +174,8 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
     unawaited(_links.close());
     _transport.close();
     _planner?.dispose();
+    _group?.dispose();
+    unawaited(_groupTransport?.close());
     _corridorSource.close();
     _regions?.dispose();
     super.dispose();
@@ -164,6 +202,39 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
     }
   }
 
+  /// Połączenie z zapamiętaną instancją przy starcie.
+  ///
+  /// Adres był zapamiętywany, ale służył wyłącznie do wypełnienia pola —
+  /// po każdym uruchomieniu trzeba było przeklikać „Sprawdź połączenie"
+  /// i „Używaj tej instancji", zanim dało się cokolwiek zaplanować. Na
+  /// postoju, w rękawicy, to dwa dotknięcia za dużo.
+  ///
+  /// Zdolności i tak trzeba pobrać od nowa: instancja mogła w międzyczasie
+  /// dostać nowe dane albo stracić którąś warstwę. Odtwarzamy więc adres,
+  /// a nie zapamiętaną odpowiedź.
+  Future<void> _restoreInstance() async {
+    final saved = widget.settings.instanceUrl;
+    if (saved == null) return;
+    try {
+      final reply = await _transport
+          .get(saved.replace(path: '${saved.path}/instance.json'));
+      if (!reply.ok) throw StateError('HTTP ${reply.statusCode}');
+      final config = InstanceConfig.fromJson(saved, reply.body);
+      if (!mounted) return;
+      setState(() => _restoring = false);
+      await _useInstance(config);
+    } on Object catch (e) {
+      // Instancja bywa wyłączona albo poza zasięgiem. Wtedy ekran instancji
+      // — ale z powodem, a nie w milczeniu, bo w milczeniu wygląda to
+      // dokładnie jak pierwsze uruchomienie.
+      if (!mounted) return;
+      setState(() {
+        _restoring = false;
+        _restoreError = 'Nie udało się połączyć z zapamiętaną instancją: $e';
+      });
+    }
+  }
+
   Future<void> _useInstance(InstanceConfig config) async {
     setState(() => _loadingProfiles = true);
     final profiles = await const ProfileAssets().load(only: config.profileIds);
@@ -185,6 +256,7 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
         profiles: profiles,
         profileId: widget.settings.profileId,
         corridors: _corridorSource,
+        places: _places(config),
         tripPlanner: _tripPlanner(config, profiles),
         tuning: ProfileTuning(
           curviness: widget.settings.curviness,
@@ -263,6 +335,19 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
     return PhotonGeocoder(endpoint: endpoint, transport: _transport);
   }
 
+  /// Indeks miejscowości do pętli „przez miejscowości”.
+  ///
+  /// Ten sam endpoint, co geokoder, tylko inne pytanie (`/geocode/near`).
+  /// Wystawia go lokalny `geocode_server.py`; goły Photon nie ma takiego
+  /// zapytania i odpowie 404 — [HttpPlaceSource] zwraca wtedy pustą listę,
+  /// a arkusz pętli pokazuje ten tryb jako niedostępny.
+  PlaceSource? _places(InstanceConfig instance) {
+    if (!instance.can('geocoding')) return null;
+    final endpoint = instance.endpointUri('geocode');
+    if (endpoint == null) return null;
+    return HttpPlaceSource(endpoint: endpoint, transport: _transport);
+  }
+
   /// Routing widziany przez planer: instancja, telefon albo jedno i drugie.
   ///
   /// Planer dostaje zwykły [RoutingProvider] i nie wie, że silniki są dwa —
@@ -315,6 +400,190 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
     } on Object catch (_) {
       return const [];
     }
+  }
+
+  MotoPalette get _palette =>
+      MotoPalette.byName(widget.settings.paletteName);
+
+  ThemeMode get _themeMode => switch (widget.settings.themeModeName) {
+        'light' => ThemeMode.light,
+        'dark' => ThemeMode.dark,
+        _ => ThemeMode.system,
+      };
+
+  /// Zakłada nową grupę i od razu do niej wchodzi.
+  ///
+  /// Temat jest **losowy i nieodgadywalny**, bo to jedyna kontrola dostępu,
+  /// jaką ta funkcja ma. Ważność ośmiu godzin to jeden dzień jazdy —
+  /// zaproszenie sprzed tygodnia w cudzym komunikatorze nie ma prawa nikogo
+  /// wpuścić na dzisiejszy wyjazd.
+  Future<void> _createGroup(InstanceConfig instance) async {
+    final broker = instance.groupBrokerUri();
+    if (broker == null) return;
+    await _joinGroup(GroupInvite(
+      broker: broker,
+      topicId: _randomTopicId(),
+      expiresAt: DateTime.now().toUtc().add(const Duration(hours: 8)),
+      name: instance.name,
+    ));
+  }
+
+  static String _randomTopicId() {
+    const alfabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    final random = Random.secure();
+    return String.fromCharCodes([
+      for (var i = 0; i < 16; i++)
+        alfabet.codeUnitAt(random.nextInt(alfabet.length)),
+    ]);
+  }
+
+  Future<void> _joinGroup(GroupInvite invite) async {
+    // Wygasłe zaproszenie kończy się zdaniem, a nie milczeniem: inaczej
+    // dotknięcie linku sprzed tygodnia wygląda jak zepsuta aplikacja.
+    if (invite.expiredAt(DateTime.now().toUtc())) {
+      _showSnack('To zaproszenie już wygasło — poproś o nowe.');
+      return;
+    }
+    await _leaveGroup();
+
+    final riderId = widget.settings.riderId;
+    final transport = MqttGroupTransport(
+      willTopic: invite.topicFor(riderId),
+    );
+    final controller = GroupController(
+      transport: transport,
+      positions: const LocationManagerPositionSource(),
+      invite: invite,
+      riderId: riderId,
+      label: widget.settings.riderLabel,
+      speaker: TtsSpeaker(),
+      spoken: widget.settings.groupSpoken,
+      departures: transport.departures,
+      status: transport.status,
+      // Grupa bez pozycji w tle znaczy „kolega chowa telefon i znika" -
+      // patrz LocationService.kt po powód, dla którego to osobny włącznik.
+      onBackground: (on) =>
+          const PlatformBackgroundLocation().setActive(on),
+    );
+    if (!mounted) {
+      await transport.close();
+      controller.dispose();
+      return;
+    }
+    setState(() {
+      _groupTransport = transport;
+      _group = controller;
+      _invite = invite;
+    });
+    await controller.join();
+    if (!mounted) return;
+    setState(() {});
+    _openGroup();
+  }
+
+  Future<void> _leaveGroup() async {
+    final controller = _group;
+    final transport = _groupTransport;
+    if (controller == null && transport == null) return;
+    await controller?.leave();
+    await transport?.close();
+    controller?.dispose();
+    if (!mounted) return;
+    setState(() {
+      _group = null;
+      _groupTransport = null;
+      _invite = null;
+    });
+  }
+
+  /// Ekran grupy. Bez grupy zakłada nową — „Jazda w grupie" w menu ma
+  /// prowadzić do czegoś także wtedy, gdy nikt nas jeszcze nie zaprosił.
+  Future<void> _openGroup() async {
+    final instance = _instance;
+    if (instance == null) return;
+    final controller = _group;
+    final invite = _invite;
+    if (controller == null || invite == null) {
+      await _createGroup(instance);
+      return;
+    }
+    final navigator = _navigator.currentState;
+    if (navigator == null) return;
+    await navigator.push(MaterialPageRoute<void>(
+      builder: (_) => StatefulBuilder(
+        builder: (context, setPageState) => GroupPage(
+          controller: controller,
+          invite: invite,
+          label: widget.settings.riderLabel,
+          onLabel: (label) async {
+            await widget.settings.setRiderLabel(label);
+            if (mounted) setState(() {});
+          },
+          onScan: () => unawaited(_scanInvite()),
+          onLeave: () async {
+            await _leaveGroup();
+            navigator.pop();
+          },
+        ),
+      ),
+    ));
+    if (!mounted) return;
+    // Wyciszenie alertów jest ustawieniem trwałym, a przełącznik siedzi
+    // na tamtym ekranie - zapisujemy przy wyjściu, nie przy każdym kliknięciu.
+    await widget.settings.setGroupSpoken(controller.spoken);
+  }
+
+  /// Skanowanie cudzego zaproszenia. Wynik wraca ekranem, a nie linkiem
+  /// z systemu — nie ma po co przechodzić przez intent, skoro zaproszenie
+  /// jest już w ręku.
+  Future<void> _scanInvite() async {
+    final navigator = _navigator.currentState;
+    if (navigator == null) return;
+    final invite = await navigator.push(MaterialPageRoute<GroupInvite>(
+      builder: (_) => const GroupScannerPage(),
+    ));
+    if (invite == null || !mounted) return;
+    // Skaner otwiera się **z** ekranu grupy, więc po jego zamknięciu ten ekran
+    // jest z powrotem na wierzchu - i trzyma kontroler oraz zaproszenie
+    // sprzed skanowania. Zdejmujemy go, zanim `_joinGroup` postawi nowy;
+    // inaczej zostaje ekran pokazujący grupę, z której właśnie wyszliśmy.
+    if (navigator.canPop()) navigator.pop();
+    // Wejście do cudzej grupy znaczy wyjście z własnej - `_joinGroup` robi to
+    // sam, razem z pożegnaniem.
+    await _joinGroup(invite);
+  }
+
+  void _showSnack(String message) {
+    final messenger = _navigator.currentState?.overlay?.context;
+    if (messenger == null) return;
+    ScaffoldMessenger.of(messenger).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  /// Ekran wyglądu. Nie przeładowuje planera: motyw wchodzi przez
+  /// [MaterialApp], więc wystarczy przebudowanie tego stanu.
+  Future<void> _openAppearance() async {
+    final navigator = _navigator.currentState;
+    if (navigator == null) return;
+    await navigator.push(MaterialPageRoute<void>(
+      builder: (_) => StatefulBuilder(
+        builder: (context, setSheetState) => AppearancePage(
+          palette: _palette,
+          themeMode: _themeMode,
+          onPalette: (p) async {
+            await widget.settings.setPaletteName(p.name);
+            setSheetState(() {});
+            if (mounted) setState(() {});
+          },
+          onThemeMode: (m) async {
+            await widget.settings.setThemeModeName(m.name);
+            setSheetState(() {});
+            if (mounted) setState(() {});
+          },
+        ),
+      ),
+    ));
   }
 
   /// Ustawienia warstwy AI, tak jak je widzi ekran.
@@ -490,21 +759,16 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
       navigatorKey: _navigator,
       title: 'moto-router',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorSchemeSeed: const Color(0xFF7A4A2B),
-        useMaterial3: true,
-      ),
-      darkTheme: ThemeData(
-        colorSchemeSeed: const Color(0xFF7A4A2B),
-        brightness: Brightness.dark,
-        useMaterial3: true,
-      ),
-      home: _loadingProfiles
+      theme: motoTheme(_palette, Brightness.light),
+      darkTheme: motoTheme(_palette, Brightness.dark),
+      themeMode: _themeMode,
+      home: _loadingProfiles || _restoring
           ? const Scaffold(body: Center(child: CircularProgressIndicator()))
           : (instance == null || planner == null)
               ? InstancePage(
                   transport: _transport,
                   initialUrl: widget.settings.instanceUrl,
+                  note: _restoreError,
                   onConnected: _useInstance,
                 )
               : PlannerPage(
@@ -522,6 +786,8 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
                   onOpenRegions:
                       _regions == null ? null : () => _openRegions(instance),
                   onOpenOfflineRouting: _openOfflineRouting,
+                  onOpenAppearance: _openAppearance,
+                  palette: _palette,
                   hazards: _hazardList,
                   hazardAttribution: _hazards.attribution,
                   geocoder: _geocoder(instance),
@@ -532,6 +798,10 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
                   },
                   onOpenSettings: () => setState(() => _instance = null),
                   onOpenAi: () => _openAi(instance),
+                  group: _group,
+                  onOpenGroup: instance.groupBrokerUri() == null
+                      ? null
+                      : _openGroup,
                 ),
     );
   }

@@ -70,7 +70,12 @@ class InstanceConfig {
   Uri? endpointUri(String key) {
     final raw = endpoints[key];
     if (raw == null) return null;
-    if (raw.startsWith('http') || raw.startsWith('ws')) return Uri.parse(raw);
+    // Adres bezwzgledny rozpoznajemy po schemacie, a nie po prefiksie
+    // „http"/„ws": instancja moze podac `mqtt://`, a doklejenie tego jako
+    // sciezki dawalo `ws://host:8080/mqtt://broker:1883` - adres skladniowo
+    // poprawny, wiec kontrola protokolu przepuszczala go dalej.
+    final parsed = Uri.tryParse(raw);
+    if (parsed != null && parsed.hasScheme) return parsed;
     return baseUrl.replace(path: _join(baseUrl.path, raw));
   }
 
@@ -78,6 +83,35 @@ class InstanceConfig {
     final b = base.endsWith('/') ? base.substring(0, base.length - 1) : base;
     final s = suffix.startsWith('/') ? suffix : '/$suffix';
     return '$b$s';
+  }
+
+  /// Adres brokera grupy po WebSockecie. `null`, gdy instancja nie prowadzi
+  /// jazdy w grupie albo nie podaje endpointu.
+  ///
+  /// Samo [endpointUri] tu nie wystarcza. `endpoints.mqtt_ws` jest ścieżką
+  /// względną (`/mqtt`), bo grupa ma iść przez ten sam **jeden** adres
+  /// instancji, co routing i kafle — port brokera wpisany na sztywno
+  /// w `instance.json` jest błędny u każdego poza autorem instancji. Ścieżka
+  /// względna wraca stąd jako `http(s)://…`, a `GroupInvite.parse` odrzuca
+  /// wszystko poza `ws`/`wss`: cudzy link nie ma prawa wskazać aplikacji
+  /// dowolnego protokołu do wysyłania pozycji.
+  ///
+  /// Schemat bierze się więc z adresu instancji: `https → wss`, `http → ws`.
+  /// Ten drugi przypadek nie jest niedoróbką — instancja domowa stoi pod
+  /// `http://192.168.x.x:8080` (stąd `usesCleartextTraffic` w manifeście)
+  /// i tam `ws://` jest normalnym stanem świata.
+  Uri? groupBrokerUri() {
+    if (!can('group_ride')) return null;
+    final raw = endpointUri('mqtt_ws');
+    if (raw == null) return null;
+    // Jawny port przeżywa podmianę schematu (`replace` go zachowuje), a to
+    // on decyduje o dojściu do instancji spoza portu 80/443.
+    return switch (raw.scheme) {
+      'ws' || 'wss' => raw,
+      'https' => raw.replace(scheme: 'wss'),
+      'http' => raw.replace(scheme: 'ws'),
+      _ => null,
+    };
   }
 
   RemoteGraphHopper routing(HttpTransport transport) => RemoteGraphHopper(

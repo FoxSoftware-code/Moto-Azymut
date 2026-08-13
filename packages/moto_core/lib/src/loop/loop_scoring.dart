@@ -27,12 +27,20 @@ class LoopScore {
 
 /// Kryteria z ARCHITECTURE.md: odchyłka dystansu, średnia krętość, udział
 /// dróg głównych, kara za powtórzone odcinki.
+///
+/// Powtórki ważą tyle, co dystans i krętość (0,30), a nie połowę tego, co
+/// one (0,15). Przy starej wadze wariant z 48% trasy przejechanej dwa razy
+/// potrafił wygrać rankingiem, bo nadrabiał krętością — a pętla, w której
+/// prawie połowę drogi widzi się drugi raz, nie jest pętlą, tylko jazdą tam
+/// i z powrotem. Samo przeważenie nie wystarcza (patrz `maxRepeatShare`
+/// w [LoopPlanner]): przy kiepskim starcie *wszystkie* warianty są słabe
+/// i ranking dalej wybiera najmniej zły.
 class LoopScorer {
   const LoopScorer({
-    this.distanceWeight = 0.35,
-    this.curvatureWeight = 0.35,
-    this.majorRoadWeight = 0.15,
-    this.repeatWeight = 0.15,
+    this.distanceWeight = 0.30,
+    this.curvatureWeight = 0.30,
+    this.majorRoadWeight = 0.10,
+    this.repeatWeight = 0.30,
     this.cellSizeM = 60,
   });
 

@@ -1,11 +1,32 @@
 import 'dart:math' as math;
 
 import '../geo.dart';
+import '../geocoding/place_source.dart';
 import '../models.dart';
 import '../routing/profiles.dart';
 import '../routing/routing_provider.dart';
 import 'corridor_source.dart';
 import 'loop_scoring.dart';
+
+/// Czym obsadzamy punkty na okręgu.
+///
+/// To jest wybór **charakteru** pętli, a nie optymalizacji: te same 100 km
+/// z tego samego miejsca da trzy różne wycieczki.
+enum LoopAnchors {
+  /// Kręte korytarze z bazy instancji. Domyślne — po to jest ta baza.
+  /// Bez niej planer schodzi do [circle] i mówi o tym wprost.
+  corridors,
+
+  /// Miejscowości: miasta, miasteczka i wsie z indeksu geokodera. Pętla
+  /// prowadzi wtedy przez miejsca, w których da się zatrzymać i coś zjeść,
+  /// kosztem zakrętów — bo drogi między wsiami bywają proste.
+  places,
+
+  /// Same punkty na okręgu, bez dociągania do czegokolwiek. Najbliżej
+  /// wbudowanego `round_trip` GraphHoppera: nie obiecuje niczego poza
+  /// dystansem i tym, że wróci się w to samo miejsce.
+  circle,
+}
 
 /// Wariant pętli wraz z oceną i uzasadnieniem do pokazania w UI.
 class LoopCandidate {
@@ -14,6 +35,8 @@ class LoopCandidate {
     required this.score,
     required this.anchors,
     this.corridorNames = const [],
+    this.placeNames = const [],
+    this.overRepeatLimit = false,
   });
 
   final Route route;
@@ -25,6 +48,16 @@ class LoopCandidate {
   /// Nazwy korytarzy, do których udało się przypiąć punkty — z tego
   /// powstaje zdanie „przez Przełęcz Salomona i drogę na Rabassę”.
   final List<String> corridorNames;
+
+  /// Nazwy miejscowości na trasie w trybie [LoopAnchors.places]. Ten sam
+  /// pomysł, co [corridorNames], tylko że pętlę opisuje się wtedy przez
+  /// „Chęciny, Bodzentyn, Łagów”, a nie przez nazwy dróg.
+  final List<String> placeNames;
+
+  /// Wariant przekroczył próg powtórek, ale został pokazany, bo nie było
+  /// nic lepszego. UI ma to powiedzieć wprost, zamiast udawać, że to
+  /// normalna propozycja.
+  final bool overRepeatLimit;
 }
 
 /// Generator pętli. Wbudowany `algorithm=round_trip` GraphHoppera jest
@@ -42,14 +75,30 @@ class LoopPlanner {
   LoopPlanner({
     required this.routing,
     this.corridors,
+    this.places,
     this.scorer = const LoopScorer(),
     this.circleFactor = 0.65,
     this.snapRadiusM = 15000,
     this.candidateCount = 16,
     this.resultCount = 3,
+    this.maxRepeatShare = 0.35,
   });
 
   final RoutingProvider routing;
+
+  /// Indeks miejscowości do trybu [LoopAnchors.places]. `null` albo pusta
+  /// odpowiedź znaczy, że instancja tego nie wystawia — tryb jest wtedy
+  /// niedostępny, a nie po cichu gorszy.
+  final PlaceSource? places;
+
+  /// Sufit udziału odcinków przejechanych dwa razy.
+  ///
+  /// Sama kara w rankingu nie wystarcza: przy starcie w ślepym końcu doliny
+  /// **każdy** wariant ma dużo powtórek i ranking i tak pokaże 48%, bo nie
+  /// ma czego pokazać obok. Próg wycina takie warianty z listy, a gdy nie
+  /// zostaje nic — wraca najlepszy z [LoopCandidate.overRepeatLimit], żeby
+  /// UI mogło powiedzieć „z tego miejsca się nie da”, zamiast podawać złą
+  /// pętlę jako dobrą.
 
   /// Bez bazy korytarzy planer nadal działa — po prostu snapuje do
   /// surowych punktów okręgu. Wynik jest wtedy wyraźnie gorszy i UI
@@ -62,6 +111,8 @@ class LoopPlanner {
   /// biegną po okręgu — realna trasa jest dłuższa niż obwód. 0.65 to
   /// wartość wyjściowa do kalibracji empirycznej.
   final double circleFactor;
+
+  final double maxRepeatShare;
 
   final double snapRadiusM;
   final int candidateCount;
@@ -76,6 +127,7 @@ class LoopPlanner {
     required int distanceM,
     required RouteProfile profile,
     ProfileTuning tuning = ProfileTuning.neutral,
+    LoopAnchors anchors = LoopAnchors.corridors,
     int? seed,
     void Function(int done, int total)? onProgress,
   }) async {
@@ -95,8 +147,15 @@ class LoopPlanner {
       final raw = _circlePoints(start, radius, anchorCount, offset, clockwise);
       final snapped = <LatLng>[];
       final names = <String>[];
+      // Promień snapowania (15 km) bywa większy niż odstęp sąsiednich
+      // punktów okręgu, więc bez pamięci użytych korytarzy dwa punkty
+      // trafiają w ten sam środek — i w trasie ląduje ta sama kotwica
+      // dwa razy. Pamięć jest per wariant, bo różne warianty mają prawo
+      // korzystać z tych samych dróg.
+      final used = <int>{};
+      final placeNames = <String>[];
       for (final p in raw) {
-        final hit = await _snap(p);
+        final hit = await _snap(p, used, anchors, placeNames);
         snapped.add(hit.$1);
         final name = hit.$2;
         if (name != null && !names.contains(name)) names.add(name);
@@ -114,7 +173,8 @@ class LoopPlanner {
           route: route,
           score: scorer.score(route, distanceM.toDouble()),
           anchors: snapped,
-          corridorNames: names,
+          corridorNames: anchors == LoopAnchors.corridors ? names : const [],
+          placeNames: anchors == LoopAnchors.places ? placeNames : const [],
         ));
       } on RoutingException catch (e) {
         // Pojedynczy nieudany wariant to normalka — punkt mógł wylądować
@@ -139,7 +199,29 @@ class LoopPlanner {
     }
 
     candidates.sort((a, b) => b.score.total.compareTo(a.score.total));
-    return _diverse(candidates).take(resultCount).toList();
+
+    // Próg powtórek działa PRZED odsiewaniem podobnych: inaczej dwa warianty
+    // z 48% wypchnęłyby z listy ten jeden z 20%, bo są od niego wyżej
+    // w rankingu i zajęłyby miejsca „różnorodnością”.
+    final within =
+        candidates.where((c) => c.score.repeatShare <= maxRepeatShare).toList();
+    if (within.isNotEmpty) {
+      return _diverse(within).take(resultCount).toList();
+    }
+
+    // Nic nie zmieściło się w progu — start jest po prostu kiepski na pętlę
+    // tej długości. Oddajemy najlepsze, co jest, ale oznaczone.
+    return [
+      for (final c in _diverse(candidates).take(resultCount))
+        LoopCandidate(
+          route: c.route,
+          score: c.score,
+          anchors: c.anchors,
+          corridorNames: c.corridorNames,
+          placeNames: c.placeNames,
+          overRepeatLimit: true,
+        ),
+    ];
   }
 
   /// Punkty na okręgu. `clockwise` odwraca kierunek objazdu — ta sama
@@ -162,15 +244,64 @@ class LoopPlanner {
     ];
   }
 
-  /// Snap do środka najkrętszego korytarza w promieniu. Gdy w promieniu
-  /// nie ma nic krętego — zostaje punkt surowy; silnik i tak dociągnie
-  /// go do najbliższej drogi.
-  Future<(LatLng, String?)> _snap(LatLng p) async {
+  /// Snap do środka najkrętszego jeszcze nieużytego korytarza w promieniu.
+  /// Gdy w promieniu nie ma nic krętego albo wszystko poszło już pod inną
+  /// kotwicę — zostaje punkt surowy; silnik i tak dociągnie go do
+  /// najbliższej drogi, a dwa razy ten sam punkt byłby gorszy niż punkt
+  /// mniej kręty.
+  Future<(LatLng, String?)> _snap(
+    LatLng p,
+    Set<int> used,
+    LoopAnchors mode,
+    List<String> placeNames,
+  ) async {
+    switch (mode) {
+      case LoopAnchors.circle:
+        return (p, null);
+      case LoopAnchors.places:
+        return _snapToPlace(p, used, placeNames);
+      case LoopAnchors.corridors:
+        return _snapToCorridor(p, used);
+    }
+  }
+
+  Future<(LatLng, String?)> _snapToCorridor(LatLng p, Set<int> used) async {
     final source = corridors;
     if (source == null) return (p, null);
-    final hits = await source.near(p, snapRadiusM, limit: 5, maxCurvature: 0.92);
-    if (hits.isEmpty) return (p, null);
-    return (hits.first.mid, hits.first.name);
+    final hits = await source.near(p, snapRadiusM, limit: 8, maxCurvature: 0.92);
+    for (final hit in hits) {
+      if (!used.add(hit.id)) continue;
+      return (hit.mid, hit.name);
+    }
+    return (p, null);
+  }
+
+  /// Snap do najbliższej jeszcze nieużytej miejscowości.
+  ///
+  /// Pamięć użytych idzie po nazwie, a nie po id: indeks nie ma stabilnych
+  /// identyfikatorów między wersjami danych, a dwie różne wsie o tej samej
+  /// nazwie w promieniu 15 km i tak byłyby dla kierowcy tym samym punktem
+  /// („znowu Wólka”).
+  Future<(LatLng, String?)> _snapToPlace(
+    LatLng p,
+    Set<int> used,
+    List<String> placeNames,
+  ) async {
+    final source = places;
+    if (source == null) return (p, null);
+    // maxRank 2, a nie 3: przy 3 wchodzą dzielnice („Śródmieście”), przez co
+    // kilka kotwic potrafi wylądować w tym samym mieście, a opis pętli mówi
+    // o dzielnicach zamiast o miejscowościach. 2 to miasto, miasteczko, wieś.
+    final hits = await source.near(p, snapRadiusM, limit: 12, maxRank: 2);
+    for (final hit in hits) {
+      if (placeNames.contains(hit.name)) continue;
+      placeNames.add(hit.name);
+      // Hash nazwy trafia do `used` tylko po to, żeby sygnatura była wspólna
+      // z korytarzami — sama pamięć siedzi w `placeNames`.
+      used.add(hit.name.hashCode);
+      return (hit.position, hit.name);
+    }
+    return (p, null);
   }
 
   /// Odsiewa warianty, które są w praktyce tą samą trasą. Bez tego

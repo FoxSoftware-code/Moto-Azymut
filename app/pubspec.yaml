@@ -10,8 +10,11 @@ environment:
   # od 3.29. Na starszym SDK build wywala sie albo w Groovym
   # ("unable to resolve class groovy.xml.QName"), albo w kompilacji
   # skryptu Gradle'a, i z komunikatu nie widac, ze chodzi o wersje.
-  sdk: ">=3.7.0 <4.0.0"
-  flutter: ">=3.29.0"
+  # Podniesione w fazie 5: mqtt_client wymaga Darta 3.8, czyli Fluttera
+  # 3.32. To zapis stanu faktycznego, a nie migracja - projekt jest przypiety
+  # w .fvmrc do 3.35.4 i tam byl budowany.
+  sdk: ">=3.8.0 <4.0.0"
+  flutter: ">=3.32.0"
 
 dependencies:
   flutter:
@@ -38,7 +41,12 @@ dependencies:
   # Ekran nie moze zgasnac w trakcie jazdy. Czysty wrapper na
   # FLAG_KEEP_SCREEN_ON / UIApplication.idleTimerDisabled - zero Google
   # Play Services, wiec sciezka do F-Droida zostaje otwarta.
-  wakelock_plus: ^1.2.5
+  # 1.4 nie jest kosmetyka: 1.3.0 nie kompiluje sie na dzisiejszym Xcode -
+  # WakelockPlusPlugin.m siega po naglowek `messages.g.h`, ktorego jego
+  # podspec nie generuje. Na Androidzie tego nie widac, wiec wyszlo dopiero
+  # po dolozeniu builda iOS do CI. Wyzej niz 1.4 nie pojdziemy, dopoki
+  # stoimy na Flutterze 3.35: od 1.5 wtyczka wymaga Darta 3.10.
+  wakelock_plus: ^1.4.0
   path_provider: ^2.1.0
   share_plus: ^10.0.0
   # Baza krętych korytarzy na telefonie. Swiadomie NIE sqflite: tabela
@@ -51,11 +59,39 @@ dependencies:
   sqlite3: ^2.4.0
   sqlite3_flutter_libs: ^0.5.24
 
+  # --- Jazda w grupie ------------------------------------------------------
+  # Klient MQTT w czystym Darcie (MIT), bez ani jednej zaleznosci natywnej -
+  # ta sama bariera co przy lokalizacji i mapach (ARCHITECTURE.md ->
+  # "Gotowosc na F-Droid"). Gada z brokerem po WebSockecie, wiec grupa idzie
+  # przez ten sam jeden adres instancji, co routing i kafle.
+  mqtt_client: ^10.11.0
+
+  # Kod QR z zaproszeniem. Czysty Dart nad pakietem `qr`.
+  qr_flutter: ^4.1.0
+
+  # Podglad z kamery do skanowania zaproszen. camera_android_camerax stoi na
+  # androidx, nie na Play Services - SWIADOMIE zamiast mobile_scanner, ktory
+  # ciagnie com.google.mlkit:barcode-scanning, czyli bloba z repozytorium
+  # Google i koniec drogi do F-Droida.
+  camera: ^0.11.0
+
+  # Dekoder QR w czystym Darcie (port ZXinga). Klatki z kamery rozbieramy
+  # sami, wiec caly tor skanowania da sie przetestowac bez telefonu.
+  zxing2: ^0.2.3
+
+  # Uzywane wprost: mqtt_client bierze ladunek publikacji jako Uint8Buffer,
+  # a swojego typed_data nie reeksportuje.
+  typed_data: ^1.3.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
   # Podmiana implementacji wakelocka w testach widgetowych.
   wakelock_plus_platform_interface: ^1.3.0
+  # Test dekodera QR sam rysuje kod: `qr` buduje macierz, test zamienia ja
+  # w bufor luminancji i przepuszcza przez zxing2. Bez kamery i bez obrazkow
+  # w repozytorium.
+  qr: ^3.0.0
   flutter_lints: ^4.0.0
 
 flutter:

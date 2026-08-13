@@ -74,6 +74,27 @@ services:
     ports:
       - "127.0.0.1:8081:8081"
 
+  # --- Geokoder ------------------------------------------------------------
+  # Zamiana tekstu na wspolrzedne dla wyszukiwarki w plannerze. Odpowiada
+  # w ksztalcie Photona, wiec aplikacja nie widzi roznicy - a indeks wazy
+  # kilka MB zamiast kilkudziesieciu GB, bo liczy sie z tego samego
+  # .osm.pbf co reszta pipeline'u (patrz scripts/geocode_index.py).
+  # Photon zostaje jako alternatywa pod tym samym /geocode (profil "full").
+  geocode:
+    image: python:3.12-alpine
+    container_name: mr-geocode
+    restart: unless-stopped
+    volumes:
+      - ./data:/data:ro
+      - ../scripts:/app:ro
+    command: >
+      python3 /app/geocode_server.py
+      --db /data/geocode_${REGION_NAME:-poland}.sqlite
+      --port 8083
+      --wait
+    ports:
+      - "127.0.0.1:8083:8083"
+
   # --- POI dla warstwy AI --------------------------------------------------
   # Zrodlo WSPOLRZEDNYCH dla planowania jezykiem naturalnym. Model dostaje
   # kandydatow stad i nigdy nie podaje pozycji sam (ARCHITECTURE.md ->
@@ -114,7 +135,17 @@ services:
     restart: unless-stopped
     profiles: ["full"]
     volumes:
-      - ./data/photon:/photon/photon_data
+      # Obraz trzyma indeks w /photon/data (podkatalog photon_data tworzy sam).
+      - ./data/photon:/photon/data
+    environment:
+      # Bez REGION obraz ciagnie indeks planety (~76 GB). Kontynent to
+      # 12.9 GB zrzutu - i tyle sie da, bo mirror (r2.koalasec.org)
+      # publikuje zrzuty per kontynent, a nie per kraj: REGION=poland
+      # konczy sie 404 na photon-dump-poland-master-latest.jsonl.zst.
+      REGION: "${PHOTON_REGION:-europe}"
+      # Gotowej bazy ES dla wycinkow nie ma - jest zrzut JSONL, z ktorego
+      # obraz buduje indeks u siebie (dlugi import, kilkadziesiat GB dysku).
+      IMPORT_MODE: "${PHOTON_IMPORT_MODE:-jsonl}"
     ports:
       - "127.0.0.1:2322:2322"
 

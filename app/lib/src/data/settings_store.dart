@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math';
+
 import 'package:moto_core/moto_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -23,6 +26,11 @@ class SettingsStore {
   static const _kAiBaseUrl = 'ai_base_url';
   static const _kAiModel = 'ai_model';
   static const _kAiKey = 'ai_key';
+  static const _kPalette = 'palette';
+  static const _kThemeMode = 'theme_mode';
+  static const _kRiderId = 'rider_id';
+  static const _kRiderLabel = 'rider_label';
+  static const _kGroupMuted = 'group_muted';
 
   /// Brak wartości domyślnej jest celowy: aplikacja nie ma „naszego”
   /// serwera wpisanego w kod. Przy pierwszym uruchomieniu użytkownik
@@ -120,6 +128,75 @@ class SettingsStore {
 
   String get aiModel => _prefs.getString(_kAiModel) ?? '';
   Future<void> setAiModel(String v) => _prefs.setString(_kAiModel, v);
+
+  /// Paleta kolorów. Wybór jest w ustawieniach, a nie w kodzie, bo
+  /// rozstrzyga się go patrząc na mapę w słońcu — na próbce w edytorze
+  /// każda paleta wygląda dobrze.
+  String get paletteName => _prefs.getString(_kPalette) ?? 'ziemia';
+  Future<void> setPaletteName(String name) =>
+      _prefs.setString(_kPalette, name);
+
+  /// Jasny czy ciemny. Domyślnie za systemem — motocyklista, który ustawił
+  /// telefon na ciemny, chce ciemnego także tutaj. Wymuszenie jest dla
+  /// tych, którzy trzymają telefon w uchwycie w pełnym słońcu i chcą
+  /// jasnego ekranu niezależnie od pory.
+  String get themeModeName => _prefs.getString(_kThemeMode) ?? 'system';
+  Future<void> setThemeModeName(String name) =>
+      _prefs.setString(_kThemeMode, name);
+
+  /// Mój identyfikator w temacie grupy — środkowy człon `grupa/{uuid}/{ja}`.
+  ///
+  /// Losowany raz i trzymany na stałe, bo to po nim koledzy poznają, że
+  /// telefon po restarcie w tunelu to nadal ta sama osoba, a nie nowy
+  /// uczestnik obok starego. **Nie jest kontem**: nie wychodzi poza tematy
+  /// grup, do których sam wejdę, i nikt go nigdzie nie rejestruje.
+  ///
+  /// Zapis jest asynchroniczny, ale wartość wraca od razu — pierwsze
+  /// dołączenie do grupy nie ma czekać na dysk.
+  String get riderId {
+    final saved = _prefs.getString(_kRiderId);
+    if (saved != null && saved.isNotEmpty) return saved;
+    final fresh = _randomRiderId();
+    unawaited(_prefs.setString(_kRiderId, fresh));
+    return fresh;
+  }
+
+  /// Etykieta widoczna przy znaczniku. Dwa znaki, bo tyle wozi pole `tid`
+  /// OwnTracks — a klienci zapasowi mają widzieć to samo, co my.
+  String get riderLabel {
+    final saved = _prefs.getString(_kRiderLabel);
+    if (saved != null && saved.isNotEmpty) return saved;
+    return riderId.substring(0, 2).toUpperCase();
+  }
+
+  Future<void> setRiderLabel(String label) {
+    final trimmed = label.trim();
+    return _prefs.setString(
+      _kRiderLabel,
+      trimmed.substring(0, trimmed.length.clamp(0, 2)),
+    );
+  }
+
+  /// Czy alerty grupy mają być czytane głosem. Domyślnie tak — sens tej
+  /// funkcji jest w tym, żeby prowadzący dowiedział się o odpadnięciu
+  /// kolegi bez patrzenia na ekran.
+  bool get groupSpoken => _prefs.getBool(_kGroupMuted) != true;
+  Future<void> setGroupSpoken(bool v) => _prefs.setBool(_kGroupMuted, !v);
+
+  /// Osiem znaków z generatora kryptograficznego. Temat grupy jest jedyną
+  /// kontrolą dostępu, więc identyfikator uczestnika też nie ma prawa być
+  /// zgadywalny — inaczej ktoś ze znajomością tematu mógłby podszyć się pod
+  /// konkretną osobę w kolumnie, zamiast tylko dopisać się jako obcy.
+  static String _randomRiderId() {
+    const alfabet = 'abcdefghijkmnopqrstuvwxyz23456789';
+    final random = Random.secure();
+    return GroupInvite.sanitizeRiderId(
+      String.fromCharCodes([
+        for (var i = 0; i < 8; i++)
+          alfabet.codeUnitAt(random.nextInt(alfabet.length)),
+      ]),
+    );
+  }
 
   /// Klucz API. Leży w zwykłych ustawieniach, bo to klucz do **cudzej**
   /// usługi wpisany świadomie przez użytkownika, a nie sekret aplikacji —

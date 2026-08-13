@@ -1,17 +1,23 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' as fm;
 import 'package:moto_core/moto_core.dart' as core;
 
 import '../data/instance_config.dart';
+import '../group/group_controller.dart';
 import '../map/map_style.dart';
+import '../ui/ui.dart';
 import '../navigation/navigation_controller.dart';
 import '../navigation/navigation_page.dart';
 import '../navigation/position_source.dart';
 import '../navigation/tts_speaker.dart';
 import 'planner_model.dart';
+import 'planner_overlays.dart';
+import 'planner_sheet.dart';
 import 'route_export.dart';
 import 'sheets.dart';
 
@@ -35,14 +41,19 @@ class PlannerPage extends StatefulWidget {
     this.offlineRegions = const [],
     this.onOpenRegions,
     this.onOpenOfflineRouting,
+    this.onOpenAppearance,
     this.hazards = const [],
     this.hazardAttribution,
     this.geocoder,
     this.enforcementWarnings = true,
     this.onEnforcementWarnings,
     this.positions = const LocationManagerPositionSource(),
+    this.backgroundLocation = const PlatformBackgroundLocation(),
     this.export = const RouteExport(),
+    this.palette = MotoPalette.ziemia,
     this.incomingLinks,
+    this.group,
+    this.onOpenGroup,
   });
 
   final PlannerModel model;
@@ -79,6 +90,9 @@ class PlannerPage extends StatefulWidget {
   /// Ekran routingu bez zasiegu: tryb i lista roznic wobec instancji.
   final VoidCallback? onOpenOfflineRouting;
 
+  /// Ekran wygladu: paleta i jasnosc.
+  final VoidCallback? onOpenAppearance;
+
   /// Warstwa ostrzeżeń z instancji: fotoradary i miejsca podwyższonego
   /// ryzyka. Pusta, gdy instancja ich nie wystawia.
   final List<core.Hazard> hazards;
@@ -98,9 +112,26 @@ class PlannerPage extends StatefulWidget {
   /// Wstrzykiwane, żeby testy nie sięgały po GPS.
   final PositionSource positions;
 
+  /// Jazda w grupie, gdy jakaś stoi. Planer nie tworzy kontrolera i nie
+  /// niszczy go — właścicielem jest aplikacja, bo grupa musi przeżyć
+  /// przejście na ekran jazdy i z powrotem.
+  final GroupController? group;
+
+  /// Wejście do ekranu grupy. `null`, gdy instancja nie prowadzi grup.
+  final VoidCallback? onOpenGroup;
+
+  /// Pozycja przy zgaszonym ekranie na czas jazdy. Wstrzykiwane, żeby testy
+  /// nie startowały usługi systemowej.
+  final BackgroundLocation backgroundLocation;
+
   /// Zapis i podanie trasy dalej. Wstrzykiwane z tego samego powodu —
   /// arkusz „Udostępnij” ma się dać przetestować bez systemowego okna.
   final RouteExport export;
+
+  /// Paleta aplikacji. Planer sam jej nie używa (motyw idzie z [MaterialApp]),
+  /// ale przekazuje ją ekranowi jazdy, który buduje z niej własny motyw
+  /// dzienny albo nocny.
+  final MotoPalette palette;
 
   /// Trasy przychodzące linkiem z systemu. `null`, gdy aplikacja nie ma
   /// skąd ich brać — wtedy zostaje wklejanie ręczne spod zębatki.
@@ -112,6 +143,16 @@ class PlannerPage extends StatefulWidget {
 
 class _PlannerPageState extends State<PlannerPage> {
   final MapController _map = MapController();
+
+  /// Sterowanie dolnym arkuszem: wjazd po policzeniu trasy i osadzanie na
+  /// zatrzaskach po przeciągnięciu za uchwyt.
+  final DraggableScrollableController _sheet =
+      DraggableScrollableController();
+
+  /// Trasa wychodzi poza pobrane regiony. Trzymane w stanie, bo komunikat
+  /// ma zostać na ekranie do czasu, aż użytkownik coś z tym zrobi —
+  /// wcześniej znikał SnackBarem po ośmiu sekundach.
+  String? _coverageWarning;
 
   RouteExport get _export => widget.export;
 
@@ -171,6 +212,8 @@ class _PlannerPageState extends State<PlannerPage> {
   void dispose() {
     model.removeListener(_onModelChanged);
     _linkSub?.cancel();
+    _sheet.dispose();
+    _sheetPixels.dispose();
     super.dispose();
   }
 
@@ -185,10 +228,20 @@ class _PlannerPageState extends State<PlannerPage> {
     );
   }
 
-  /// Kasowanie punktu tapnieciem — z cofnieciem, bo tapniecie w rekawicy
-  /// zdarza sie przypadkiem, a odtworzenie punktu z pamieci juz nie.
+  /// Dodanie punktu dotknięciem mapy.
+  ///
+  /// Krótkie stuknięcie w silniczek jest jedynym potwierdzeniem, jakie da się
+  /// poczuć w rękawicy — pinezka bywa dokładnie pod palcem.
+  void _addWaypoint(core.LatLng position) {
+    unawaited(HapticFeedback.selectionClick());
+    model.addWaypoint(position);
+  }
+
+  /// Kasowanie punktu — z cofnieciem, bo decyzja zapada w rekawicy przy
+  /// odstawionej nodze, a odtworzenie punktu z pamieci juz sie nie uda.
   void _removeWaypoint(int index) {
     final removed = model.waypoints[index].position;
+    unawaited(HapticFeedback.selectionClick());
     model.removeWaypoint(index);
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -201,8 +254,66 @@ class _PlannerPageState extends State<PlannerPage> {
       ));
   }
 
+  /// Punkt czekający na przeniesienie. `null`, gdy dotknięcie mapy znaczy
+  /// „dodaj punkt" — czyli przez większość czasu.
+  int? _movingIndex;
+
+  /// Dotknięcie mapy: zwykle nowy punkt, a w trybie przenoszenia — nowe
+  /// miejsce dla punktu wybranego w arkuszu.
+  void _onMapTap(core.LatLng position) {
+    final moving = _movingIndex;
+    if (moving == null) {
+      _addWaypoint(position);
+    } else {
+      _moveWaypoint(moving, position);
+    }
+  }
+
+  /// Arkusz punktu: najpierw „co to jest", potem decyzja.
+  Future<void> _openWaypoint(int index) async {
+    unawaited(HapticFeedback.selectionClick());
+    // Otwarcie arkusza kończy rozpoczęte przenoszenie: dwa tryby naraz
+    // („dotknij mapy" i „wybierz z arkusza") to jeden za dużo.
+    if (_movingIndex != null) setState(() => _movingIndex = null);
+    final action = await showWaypointDetailSheet(context, model, index);
+    if (!mounted || action == null) return;
+    switch (action) {
+      case WaypointAction.remove:
+        _removeWaypoint(index);
+      case WaypointAction.move:
+        setState(() => _movingIndex = index);
+    }
+  }
+
+  /// Przeniesienie punktu w nowe miejsce — z cofnięciem, bo w rękawicy
+  /// palec ląduje obok, a stara pozycja nie jest już nigdzie zapisana.
+  void _moveWaypoint(int index, core.LatLng position) {
+    if (index < 0 || index >= model.waypoints.length) {
+      setState(() => _movingIndex = null);
+      return;
+    }
+    final before = model.waypoints[index].position;
+    unawaited(HapticFeedback.selectionClick());
+    model.moveWaypoint(index, position);
+    setState(() => _movingIndex = null);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text('Przesunięto punkt ${index + 1}'),
+        action: SnackBarAction(
+          label: 'Cofnij',
+          onPressed: () => model.moveWaypoint(index, before),
+        ),
+      ));
+  }
+
   void _onModelChanged() {
     if (!mounted) return;
+    // Lista punktów mogła się skrócić (link z trasą, „Wyczyść wszystkie") —
+    // wtedy trzymany indeks wskazuje już kogoś innego albo nikogo.
+    if (_movingIndex != null && _movingIndex! >= model.waypoints.length) {
+      _movingIndex = null;
+    }
     _recomputeHazards();
     setState(() {});
   }
@@ -245,13 +356,32 @@ class _PlannerPageState extends State<PlannerPage> {
   fm.LatLng _toMap(core.LatLng p) => fm.LatLng(p.lat, p.lon);
   core.LatLng _toCore(fm.LatLng p) => core.LatLng(p.latitude, p.longitude);
 
+  /// Marginesy kadru: ile ekranu zasłaniają nakładki.
+  ///
+  /// Dół liczymy z **docelowej** wysokości arkusza, a nie z bieżącej —
+  /// policzenie trasy rozkłada arkusz i ustawia kadr w tej samej chwili.
+  /// Obie wartości są ograniczone do ułamka ekranu: przy marginesach
+  /// większych niż wysokość widoku dopasowanie kamery degeneruje się
+  /// i cała trasa ląduje w jednym punkcie (na krótkim ekranie znaczniki
+  /// nakładały się wtedy na siebie).
+  EdgeInsets _kadrPadding(BuildContext context) {
+    final height = MediaQuery.sizeOf(context).height;
+    final sheet = math.max(_sheetPixels.value, _snaps(context).mid * height);
+    final top = math.min(180.0, height * 0.2);
+    // Marginesy nie mogą zjeść całego widoku: przy sumie większej niż
+    // wysokość mapy dopasowanie kamery degeneruje się i cała trasa ląduje
+    // w jednym punkcie (na krótkim ekranie znaczniki nakładały się wtedy
+    // na siebie). Sto pikseli to minimum, w którym trasę jeszcze widać.
+    final bottom = math.min(sheet + 24, height - 100 - top);
+    return EdgeInsets.fromLTRB(32, top, 32, math.max(bottom, 0));
+  }
+
   void _fitRoute(core.Route route) {
     if (route.points.isEmpty) return;
     _map.fitCamera(CameraFit.bounds(
       bounds: LatLngBounds.fromPoints(route.points.map(_toMap).toList()),
-      // Karta u góry i pasek u dołu zasłaniają mapę, więc symetryczny
-      // margines wypychałby trasę pod nakładki.
-      padding: const EdgeInsets.fromLTRB(32, 180, 32, 160),
+      // Symetryczny margines wypychałby trasę pod nakładki.
+      padding: _kadrPadding(context),
     ));
   }
 
@@ -260,10 +390,11 @@ class _PlannerPageState extends State<PlannerPage> {
     if (!mounted) return;
     final route = model.route;
     if (ok && route != null) {
+      _revealSheet();
       _fitRoute(route);
       _warnAboutCoverage(route);
     }
-    // Bledu nie pokazujemy SnackBarem: siedzi w pasku akcji, przy przycisku,
+    // Bledu nie pokazujemy SnackBarem: siedzi w arkuszu, przy przycisku,
     // ktorego dotyczy, i nie znika po trzech sekundach.
   }
 
@@ -330,28 +461,29 @@ class _PlannerPageState extends State<PlannerPage> {
     final source = _here != null ? (_here!, 'Twoja lokalizacja') : fallback;
     if (source == null) return;
 
-    final km = await showLoopSheet(
+    final wybor = await showLoopSheet(
       context,
       startLabel: source.$2,
       profileLabel: model.profile.label,
+      initialAnchors: model.loopAnchors,
+      corridorsAvailable: model.corridors != null,
+      placesAvailable: model.places != null,
     );
-    if (km == null || !mounted) return;
-    final ok = await model.planLoop(start: source.$1, distanceM: km * 1000);
+    if (wybor == null || !mounted) return;
+    final ok = await model.planLoop(
+      start: source.$1,
+      distanceM: wybor.km * 1000,
+      anchors: wybor.anchors,
+    );
     if (!mounted) return;
     final route = model.route;
     if (ok && route != null) {
+      _revealSheet();
       _fitRoute(route);
       _warnAboutCoverage(route);
     }
-    final warning = model.loopWarning;
-    if (ok && warning != null) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(
-          content: Text(warning),
-          duration: const Duration(seconds: 6),
-        ));
-    }
+    // Ostrzeżenie generatora („ułożone bez bazy korytarzy”) pokazuje sam
+    // arkusz — jest właściwością tej pętli, a nie zdarzeniem sprzed chwili.
   }
 
   /// Przełączenie wariantu pętli. Warianty są policzone, więc zmiana jest
@@ -370,20 +502,7 @@ class _PlannerPageState extends State<PlannerPage> {
     if (widget.offlineRegions.isEmpty) return;
     final result =
         const core.RegionCoverage().check(route.points, widget.offlineRegions);
-    final message = result.message;
-    if (message == null) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(message),
-        duration: const Duration(seconds: 8),
-        action: widget.onOpenRegions == null
-            ? null
-            : SnackBarAction(
-                label: 'Regiony',
-                onPressed: widget.onOpenRegions!,
-              ),
-      ));
+    setState(() => _coverageWarning = result.message);
   }
 
   /// Przeliczenie w trakcie jazdy: od bieżącej pozycji do mety, przez
@@ -402,6 +521,15 @@ class _PlannerPageState extends State<PlannerPage> {
   Future<void> _startNavigation() async {
     final route = model.route;
     if (route == null) return;
+    // Kolumna ustawia się wzdłuż trasy dopiero wtedy, gdy trasa jest znana.
+    // Bez tego sortowanie idzie po odległości ode mnie i nie mówi, kto jest
+    // z przodu, a kto z tyłu.
+    widget.group?.attachRoute(route.points);
+    // Ekran gaśnie na dłuższej prostej także w trasie, a wtedy zapowiedzi
+    // milkną razem z odbiornikiem. Bez `await`, bo to włącznik usługi —
+    // czekanie na niego wstrzymywałoby wejście w nawigację, a `context`
+    // poniżej musi być ten sam, co przed dotknięciem przycisku.
+    unawaited(widget.backgroundLocation.setActive(true));
     final controller = NavigationController(
       route: route,
       positions: widget.positions,
@@ -414,8 +542,15 @@ class _PlannerPageState extends State<PlannerPage> {
         controller: controller,
         mapStyle: widget.mapStyle,
         attribution: widget.instance.attribution,
+        palette: widget.palette,
+        group: widget.group,
       ),
     ));
+    // Grupa trzyma usługę dalej na własny rachunek — wyłączenie jej tutaj
+    // wygasiłoby kolegom nasz znacznik zaraz po dojechaniu do celu.
+    if (widget.group == null) {
+      unawaited(widget.backgroundLocation.setActive(false));
+    }
     controller.dispose();
   }
 
@@ -474,6 +609,7 @@ class _PlannerPageState extends State<PlannerPage> {
     if (!mounted) return;
     final route = model.route;
     if (ok && route != null) {
+      _revealSheet();
       _fitRoute(route);
       _warnAboutCoverage(route);
     }
@@ -574,7 +710,7 @@ class _PlannerPageState extends State<PlannerPage> {
     if (_mapReady && plan.waypoints.isNotEmpty) {
       _map.fitCamera(CameraFit.bounds(
         bounds: LatLngBounds.fromPoints(plan.waypoints.map(_toMap).toList()),
-        padding: const EdgeInsets.fromLTRB(32, 180, 32, 160),
+        padding: _kadrPadding(context),
       ));
     }
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -586,113 +722,285 @@ class _PlannerPageState extends State<PlannerPage> {
     ));
   }
 
+  /// Wysokość arkusza w pikselach. Trzymana osobno od stanu, bo zmienia się
+  /// przy każdej klatce przeciągania — `setState` przerysowywałby wtedy mapę
+  /// razem z całą resztą, a chodzi tylko o przesunięcie przycisków.
+  final ValueNotifier<double> _sheetPixels = ValueNotifier<double>(0);
+
+  /// Zatrzaski arkusza policzone dla tego ekranu. Ułamki, bo tego oczekuje
+  /// [DraggableScrollableSheet], ale liczone z wysokości w dp — inaczej na
+  /// niskim telefonie z powiększoną czcionką „peek” ucinałby przycisk.
+  /// Wysokość arkusza w pikselach, z podłogą na rozmiar startowy.
+  ///
+  /// [DraggableScrollableNotification] przychodzi dopiero przy **pierwszym
+  /// przeciągnięciu**, więc do tego czasu notyfikator stoi na zerze. Same
+  /// piksele nie wystarczą: nakładki muszą siedzieć nad arkuszem już
+  /// w pierwszej klatce, zanim ktokolwiek go dotknie.
+  double _nadArkuszem(BuildContext context, double zNotyfikatora) => math.max(
+        zNotyfikatora,
+        _snaps(context).peek * MediaQuery.sizeOf(context).height,
+      );
+
+  ({double peek, double mid, double full}) _snaps(BuildContext context) {
+    final height = MediaQuery.sizeOf(context).height;
+    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    // Uchwyt (24) + linia podsumowania (44) + akcja główna (52) + rząd
+    // „Jedź / Udostępnij” (48) + odstępy. Stan złożony musi pokazywać
+    // **całą** akcję: arkusz, w którym trzeba przewinąć, żeby dojść do
+    // „Jedź”, jest gorszy od dawnego paska na stałe.
+    final peekPx = (204 * scale) + MediaQuery.paddingOf(context).bottom;
+    final peek = (peekPx / height).clamp(0.14, 0.5);
+    return (
+      peek: peek,
+      // Stan średni nigdy nie zabiera więcej niż 55% ekranu: powyżej tego
+      // arkusz przestaje być nakładką na mapę, a staje się ekranem z mapą
+      // w tle — a to nie jest ekran, który tu budujemy.
+      mid: (peek + 0.24).clamp(peek, 0.55),
+      full: 0.92,
+    );
+  }
+
+  /// Przeciąganie za uchwyt. Sam arkusz reaguje na gest tylko wewnątrz
+  /// swojej listy — a uchwyt jest pierwszą rzeczą, za którą sięga palec.
+  void _dragSheet(double dy, double height) {
+    if (!_sheet.isAttached || height <= 0) return;
+    final snaps = _snaps(context);
+    final next = (_sheet.size - dy / height).clamp(snaps.peek, snaps.full);
+    _sheet.jumpTo(next);
+  }
+
+  /// Po puszczeniu uchwytu arkusz siada na najbliższym zatrzasku, zamiast
+  /// zostawać w połowie — pół arkusza to stan, którego nikt nie wybrał.
+  void _settleSheet() {
+    if (!_sheet.isAttached) return;
+    final snaps = _snaps(context);
+    final size = _sheet.size;
+    final target = [snaps.peek, snaps.mid, snaps.full]
+        .reduce((a, b) => (a - size).abs() <= (b - size).abs() ? a : b);
+    _sheet.animateTo(target,
+        duration: MotoMotion.normal, curve: MotoMotion.curve);
+  }
+
+  /// Arkusz sam wjeżdża tam, gdzie jest co pokazać: po policzeniu trasy
+  /// w stan średni (podsumowanie i „Jedź”), a nie zostaje złożony.
+  void _revealSheet() {
+    if (!_sheet.isAttached) return;
+    final snaps = _snaps(context);
+    if (_sheet.size >= snaps.mid - 0.01) return;
+    _sheet.animateTo(snaps.mid,
+        duration: MotoMotion.slow, curve: MotoMotion.curve);
+  }
+
   @override
   Widget build(BuildContext context) {
     final route = model.route;
+    final snaps = _snaps(context);
     return Scaffold(
+      // Klucze przy dzieciach stosu nie są ozdobą: bez nich warunkowy chip
+      // „Liczę…”, wstawiony przed arkuszem, przesuwa indeksy — Flutter
+      // dopasowuje `Positioned` po pozycji i buduje arkusz od nowa, a nowy
+      // DraggableScrollableSheet podpina `_sheet`, zanim stary zdąży się
+      // odpiąć („controller is already attached to a sheet”).
       body: Stack(
         children: [
-          Positioned.fill(child: _mapArea(route)),
+          Positioned.fill(key: const ValueKey('map'), child: _mapArea(route)),
+
+          // Przyciski mapy jadą nad arkuszem: przy rozłożonym arkuszu
+          // wisiałyby pod nim i nie dało się ich dotknąć.
+          ValueListenableBuilder<double>(
+            key: const ValueKey('mapButtons'),
+            valueListenable: _sheetPixels,
+            builder: (context, sheet, child) => AnimatedPositioned(
+              duration: MotoMotion.fast,
+              curve: MotoMotion.curve,
+              right: MotoSpace.md,
+              bottom: _nadArkuszem(context, sheet) + MotoSpace.md,
+              child: child!,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.curvyStyle != null) ...[
+                  MapButton(
+                    icon: Icons.multiline_chart,
+                    tooltip: _curvyOn
+                        ? 'Ukryj mapę krętości'
+                        : 'Pokaż mapę krętości',
+                    selected: _curvyOn,
+                    onPressed: () => widget.onCurvyMap?.call(!_curvyOn),
+                  ),
+                  const SizedBox(height: MotoSpace.sm),
+                ],
+                MapButton(
+                  icon: Icons.add,
+                  tooltip: 'Przybliż',
+                  onPressed: () => _zoom(1),
+                ),
+                const SizedBox(height: MotoSpace.sm),
+                MapButton(
+                  icon: Icons.remove,
+                  tooltip: 'Oddal',
+                  onPressed: () => _zoom(-1),
+                ),
+                const SizedBox(height: MotoSpace.sm),
+                MapButton(
+                  icon: _locating ? Icons.hourglass_top : Icons.my_location,
+                  tooltip: 'Pokaż moją pozycję',
+                  onPressed: _locating ? null : _locate,
+                ),
+              ],
+            ),
+          ),
+
+          if (_curvyOn)
+            ValueListenableBuilder<double>(
+              key: const ValueKey('curvyLegend'),
+              valueListenable: _sheetPixels,
+              builder: (context, sheet, child) => Positioned(
+                left: MotoSpace.md,
+                right: 76,
+                bottom: _nadArkuszem(context, sheet) + MotoSpace.md,
+                child: child!,
+              ),
+              child: const CurvyLegend(),
+            ),
+
           Positioned(
+            key: const ValueKey('topBar'),
             top: 0,
             left: 0,
             right: 0,
             child: SafeArea(
               bottom: false,
-              child: _TopPanel(
+              child: PlannerTopBar(
                 model: model,
                 instanceName: widget.instance.name,
                 onOpenSettings: widget.onOpenSettings,
                 onOpenRegions: widget.onOpenRegions,
                 onOpenOfflineRouting: widget.onOpenOfflineRouting,
+                onOpenAppearance: widget.onOpenAppearance,
                 onOpenLink: _openLinkDialog,
                 onOpenAi: widget.onOpenAi,
+                onOpenGroup: widget.onOpenGroup,
+                groupCount: widget.group?.riderCount,
                 onPlanWithAi: model.canPlanWithAi ? _planWithAi : null,
                 enforcementWarnings: widget.enforcementWarnings,
                 onEnforcementWarnings:
                     widget.hazards.isEmpty ? null : widget.onEnforcementWarnings,
-                hazardCount: _routeHazards.length,
-                onOpenWaypoints: () => showWaypointSheet(context, model),
                 onSearch: widget.geocoder == null ? null : _search,
                 onOpenProfile: () => showProfileSheet(context, model),
                 onOpenAvoid: () => showAvoidSheet(context, model),
-                // Pętla nie wymaga już zdolności `round_trip` po stronie
-                // silnika: LoopPlanner składa ją ze zwykłych zapytań
-                // o trasę, a wbudowany algorytm jest tylko fallbackiem.
+                // Pętla nie wymaga zdolności `round_trip` po stronie silnika:
+                // LoopPlanner składa ją ze zwykłych zapytań o trasę.
                 onLoop: _planLoop,
               ),
             ),
           ),
-          // Przyciski mapy przy prawej krawędzi, w zasięgu kciuka —
-          // tak samo jak w aplikacjach, z których się tu wzorujemy.
-          Positioned(
-            right: 12,
-            bottom: 0,
-            top: 0,
-            child: SafeArea(
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _MapButton(
-                      icon: _locating ? Icons.hourglass_top : Icons.my_location,
-                      tooltip: 'Pokaż moją pozycję',
-                      onPressed: _locating ? null : _locate,
-                    ),
-                    const SizedBox(height: 10),
-                    if (widget.curvyStyle != null) ...[
-                      _MapButton(
-                        icon: Icons.multiline_chart,
-                        tooltip: _curvyOn
-                            ? 'Ukryj mapę krętości'
-                            : 'Pokaż mapę krętości',
-                        selected: _curvyOn,
-                        onPressed: () => widget.onCurvyMap?.call(!_curvyOn),
-                      ),
-                      const SizedBox(height: 10),
-                    ],
-                    _MapButton(
-                      icon: Icons.add,
-                      tooltip: 'Przybliż',
-                      onPressed: () => _zoom(1),
-                    ),
-                    const SizedBox(height: 10),
-                    _MapButton(
-                      icon: Icons.remove,
-                      tooltip: 'Oddal',
-                      onPressed: () => _zoom(-1),
-                    ),
-                  ],
-                ),
+
+          // „Liczę…” pod paskiem górnym, na środku mapy — tam, gdzie patrzy
+          // oko czekające na trasę.
+          if (model.busy)
+            Positioned(
+              key: const ValueKey('busy'),
+              top: 160,
+              left: 0,
+              right: 0,
+              child: Center(child: BusyChip(progress: model.loopProgress)),
+            ),
+
+          // Tryb przenoszenia mówi o sobie na ekranie, nie tylko obwódką
+          // pinezki: bez tego dotknięcie mapy raz dodaje punkt, a raz coś
+          // przenosi, i nie widać dlaczego.
+          if (_movingIndex != null && !model.busy)
+            Positioned(
+              key: const ValueKey('movingHint'),
+              top: 150,
+              left: MotoSpace.md,
+              right: MotoSpace.md,
+              child: StatusBanner(
+                tone: StatusTone.info,
+                icon: Icons.open_with,
+                message: 'Przenoszę punkt ${_movingIndex! + 1}',
+                hint: 'Dotknij mapy w nowym miejscu.',
+                actionLabel: 'Anuluj',
+                onAction: () => setState(() => _movingIndex = null),
               ),
             ),
-          ),
-          Align(
-            alignment: Alignment.bottomCenter,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (model.loopVariants.length > 1)
-                  _LoopVariants(
-                    variants: model.loopVariants,
-                    selected: model.loopVariant,
-                    onSelect: _selectLoopVariant,
+
+          Positioned.fill(
+            key: const ValueKey('sheet'),
+            // `LayoutBuilder`, bo `extent` z powiadomienia to **ułamek**
+            // wysokości rodzica, a nakładki nad arkuszem (przyciski mapy,
+            // legenda krętości) potrzebują pikseli. Mnożenie `extent`
+            // przez `maxExtent` dawało ułamek razy ułamek — liczbę rzędu
+            // 0,4 zamiast ~840 — więc kolumna przycisków siadała 16 dp nad
+            // dolną krawędzią ekranu, czyli pod arkuszem. Widać było tylko
+            // najwyższy przycisk; zoom był nie do trafienia.
+            child: LayoutBuilder(
+              builder: (context, constraints) =>
+                  NotificationListener<DraggableScrollableNotification>(
+                onNotification: (n) {
+                  _sheetPixels.value = n.extent * constraints.maxHeight;
+                  return false;
+                },
+                child: DraggableScrollableSheet(
+                controller: _sheet,
+                initialChildSize: snaps.peek,
+                minChildSize: snaps.peek,
+                maxChildSize: snaps.full,
+                snap: true,
+                snapSizes: [snaps.mid],
+                // Cień własny, a nie `Material.elevation`: elewacja Materiala
+                // rysuje pod krawędzią twardą ciemną kreskę, która na mapie
+                // wygląda jak ramka. Ten sam miękki cień noszą pigułki
+                // i przyciski mapy, więc nakładki wyglądają jak jedna rodzina.
+                builder: (context, scroll) => DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.surface,
+                    borderRadius: MotoRadius.sheet,
+                    boxShadow: [
+                      BoxShadow(
+                        blurRadius: 16,
+                        offset: const Offset(0, -2),
+                        color:
+                            context.tokens.markerShadow.withValues(alpha: 0.18),
+                      ),
+                    ],
                   ),
-                if (_aiCard) _AiCard(
-                  description: model.route?.description,
-                  notes: model.aiNotes,
-                  stops: model.aiStops,
-                  onClose: () => setState(() => _aiCardClosed = true),
+                  child: Column(
+                    children: [
+                      _Uchwyt(
+                        onDrag: (dy) =>
+                            _dragSheet(dy, MediaQuery.sizeOf(context).height),
+                        onDragEnd: _settleSheet,
+                      ),
+                      Expanded(
+                        child: PlannerSheet(
+                          model: model,
+                          scroll: scroll,
+                          attribution: widget.instance.attribution,
+                          hazardCount: _routeHazards.length,
+                          onCalculate: _calculate,
+                          onOpenWaypoints: () => showWaypointSheet(context, model),
+                          onNavigate: route == null ? null : _startNavigation,
+                          onShare: route == null ? null : _share,
+                          onSearch: widget.geocoder == null ? null : _search,
+                          onLocate: _locating ? null : _locate,
+                          onLoop: _planLoop,
+                          onSelectVariant: _selectLoopVariant,
+                          coverageWarning: _coverageWarning,
+                          onOpenRegions: widget.onOpenRegions,
+                          onDismissCoverage: () =>
+                              setState(() => _coverageWarning = null),
+                          aiVisible: _aiCard,
+                          onCloseAi: () => setState(() => _aiCardClosed = true),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                if (_curvyOn) const _CurvyLegend(),
-                _ActionBar(
-                  model: model,
-                  attribution: widget.instance.attribution,
-                  onCalculate: _calculate,
-                  onExport: route == null ? null : _share,
-                  onNavigate: route == null ? null : _startNavigation,
                 ),
-              ],
+              ),
             ),
           ),
         ],
@@ -701,71 +1009,85 @@ class _PlannerPageState extends State<PlannerPage> {
   }
 
   Widget _mapArea(core.Route? route) {
-    final scheme = Theme.of(context).colorScheme;
-    return Stack(
-      children: [
-        FlutterMap(
-          mapController: _map,
-          options: MapOptions(
-            // Kadr z zasiegu danych instancji. Krakow zostaje tylko
-            // jako awaryjny srodek, gdy instancja nie daje kafli.
-            initialCameraFit: widget.mapStyle?.coverage == null
-                ? null
-                : CameraFit.bounds(
-                    bounds: widget.mapStyle!.coverage!,
-                    padding: const EdgeInsets.all(24),
-                  ),
-            initialCenter: const fm.LatLng(50.05, 19.94),
-            initialZoom: 9,
-            onTap: (_, point) => model.addWaypoint(_toCore(point)),
-            // Gdy zasieg byl znany juz przy budowie, initialCameraFit
-            // zrobil swoje. Gdy kafle dopiero leca - dopasowanie
-            // przyjdzie z didUpdateWidget, wiec nie wolno go tu zablokowac.
-            onMapReady: () {
-              _mapReady = true;
-              if (widget.mapStyle?.coverage != null) {
-                _fittedToCoverage = true;
-              }
-            },
-          ),
-          children: [
-            // Brak kafli nie blokuje planowania: trasa i punkty
-            // rysują się tak samo, po prostu bez tła.
-            if (widget.mapStyle != null) widget.mapStyle!.layer(),
-            // Krętość idzie NAD mapą, ale POD trasą: warstwa ma pomagać
-            // wybrać drogę, a nie zasłaniać tej już wybranej.
-            if (_curvyOn) widget.curvyStyle!.layer(),
-            if (route != null)
-              PolylineLayer(
-                polylines: [
-                  // Obwódka pod linią trasy: na mapie z żółtymi drogami
-                  // sama kreska w kolorze motywu gubi się przy każdym
-                  // skrzyżowaniu.
-                  Polyline(
-                    points: route.points.map(_toMap).toList(),
-                    strokeWidth: 9,
-                    color: scheme.onSurface.withValues(alpha: 0.35),
-                  ),
-                  Polyline(
-                    points: route.points.map(_toMap).toList(),
-                    strokeWidth: 5,
-                    color: scheme.primary,
-                  ),
-                ],
+    // Kafle idą za motywem aplikacji: w planerze ciemna mapa pod jasnym
+    // interfejsem (albo odwrotnie) świeci w oczy dokładnie tam, gdzie się
+    // patrzy. Ekran jazdy ma inne źródło jasności — patrz NavigationPage.
+    final brightness = Theme.of(context).brightness;
+    return FlutterMap(
+      mapController: _map,
+      options: MapOptions(
+        // Kadr z zasiegu danych instancji. Krakow zostaje tylko jako
+        // awaryjny srodek, gdy instancja nie daje kafli.
+        initialCameraFit: widget.mapStyle?.coverage == null
+            ? null
+            : CameraFit.bounds(
+                bounds: widget.mapStyle!.coverage!,
+                padding: const EdgeInsets.all(24),
               ),
-            MarkerLayer(markers: _markers(context)),
-          ],
-        ),
-        if (model.busy)
-          Positioned(
-            top: 160,
-            left: 0,
-            right: 0,
-            child: Center(child: _BusyChip(progress: model.loopProgress)),
+        initialCenter: const fm.LatLng(50.05, 19.94),
+        initialZoom: 9,
+        onTap: (_, point) => _onMapTap(_toCore(point)),
+        // Gdy zasieg byl znany juz przy budowie, initialCameraFit zrobil
+        // swoje. Gdy kafle dopiero leca - dopasowanie przyjdzie
+        // z didUpdateWidget, wiec nie wolno go tu zablokowac.
+        onMapReady: () {
+          _mapReady = true;
+          if (widget.mapStyle?.coverage != null) {
+            _fittedToCoverage = true;
+          }
+        },
+      ),
+      children: [
+        // Brak kafli nie blokuje planowania: trasa i punkty rysują się tak
+        // samo, po prostu bez tła.
+        if (widget.mapStyle != null) widget.mapStyle!.layer(brightness),
+        // Krętość idzie NAD mapą, ale POD trasą: warstwa ma pomagać wybrać
+        // drogę, a nie zasłaniać tej już wybranej.
+        if (_curvyOn) widget.curvyStyle!.layer(brightness),
+        if (route != null)
+          _RysowanaTrasa(
+            points: _mapPoints(route),
+            // Kolorowanie wg krętości tylko przy włączonej mapie krętości:
+            // kto o nią poprosił, ten pyta „którędy kręto” — i ma dostać
+            // odpowiedź także o trasie, nie tylko o drogach obok niej.
+            runs: _curvyOn ? _kretosc(route) : const [],
           ),
+        MarkerLayer(markers: _markers(context)),
       ],
     );
   }
+
+  /// Punkty trasy w układzie mapy, policzone raz na trasę. Przeliczanie ich
+  /// w każdej klatce animacji rysowania kosztowałoby tyle, co sama animacja.
+  List<fm.LatLng> _mapPoints(core.Route route) {
+    if (!identical(route, _pointsFor)) {
+      _pointsFor = route;
+      _cachedPoints = [for (final p in route.points) _toMap(p)];
+    }
+    return _cachedPoints;
+  }
+
+  core.Route? _pointsFor;
+  List<fm.LatLng> _cachedPoints = const [];
+
+  /// Odcinki trasy pogrupowane krętością, w układzie mapy. Liczone raz na
+  /// trasę: przechodzenie po całej geometrii w każdej klatce animacji
+  /// rysowania kosztowałoby więcej niż samo rysowanie.
+  List<({List<fm.LatLng> points, core.CurvatureBand band})> _kretosc(
+      core.Route route) {
+    if (!identical(route, _runsFor)) {
+      _runsFor = route;
+      _cachedRuns = [
+        for (final run in core.curvatureRuns(route.points))
+          (points: [for (final p in run.points) _toMap(p)], band: run.band),
+      ];
+    }
+    return _cachedRuns;
+  }
+
+  core.Route? _runsFor;
+  List<({List<fm.LatLng> points, core.CurvatureBand band})> _cachedRuns =
+      const [];
 
   List<Marker> _markers(BuildContext context) {
     return [
@@ -774,8 +1096,11 @@ class _PlannerPageState extends State<PlannerPage> {
           point: _toMap(hazard.position),
           width: 34,
           height: 34,
-          child: _HazardPin(
-            hazard: hazard,
+          child: HazardMarker(
+            kind: hazard.kind,
+            tooltip: hazard.name == null
+                ? null
+                : '${const core.HazardText().label(hazard.kind)} — ${hazard.name}',
             onTap: () => showHazardSheet(
               context,
               hazard,
@@ -787,1104 +1112,172 @@ class _PlannerPageState extends State<PlannerPage> {
             ),
           ),
         ),
+      // Uczestnicy grupy: NAD ostrzeżeniami, POD pinezkami punktów trasy.
+      // Kolega nie może zasłonić punktu, który się właśnie stawia palcem.
+      for (final rider in widget.group?.state?.riders ?? const <core.GroupRider>[])
+        Marker(
+          point: _toMap(rider.position),
+          width: 44,
+          height: 44,
+          child: RiderMarker(
+            riderId: rider.riderId,
+            label: rider.name,
+            headingDeg: rider.headingDeg,
+            stale: rider.stale,
+          ),
+        ),
       if (_here != null)
         Marker(
           point: _toMap(_here!),
           width: 24,
           height: 24,
-          child: const _HereDot(),
+          child: const HereDot(),
         ),
       for (var i = 0; i < model.waypoints.length; i++)
         Marker(
           point: _toMap(model.waypoints[i].position),
           width: 44,
           height: 44,
-          child: _WaypointPin(
+          child: WaypointPin(
+            // Klucz po pozycji, a nie po numerze: bez niego skasowanie
+            // punktu przenosiłoby animację na sąsiada i pinezki
+            // podskakiwałyby bez powodu.
+            key: ValueKey(model.waypoints[i].position),
             waypoint: model.waypoints[i],
             // Numer liczony od 1, tak jak w komunikatach rdzenia
             // („Punkt 2 lezy poza pobranym regionem").
             number: i + 1,
-            onTap: () => _removeWaypoint(i),
+            moving: _movingIndex == i,
+            onTap: () => _openWaypoint(i),
           ),
         ),
     ];
   }
 }
 
-/// Górna karta: kto liczy, ile tego jest i czym się to steruje.
-///
-/// Trzy rzędy zamiast paska tytułu: nazwa instancji, podsumowanie trasy
-/// (dotknięcie otwiera listę punktów) i pigułki ustawień. Pasek tytułu
-/// zabierał tyle samo miejsca, a nie mówił nic poza nazwą.
-class _TopPanel extends StatelessWidget {
-  const _TopPanel({
-    required this.model,
-    required this.instanceName,
-    required this.onOpenWaypoints,
-    required this.onOpenProfile,
-    required this.onOpenAvoid,
-    this.onSearch,
-    this.onOpenSettings,
-    this.onOpenRegions,
-    this.onOpenOfflineRouting,
-    this.onOpenLink,
-    this.onOpenAi,
-    this.onPlanWithAi,
-    this.onLoop,
-    this.enforcementWarnings = true,
-    this.onEnforcementWarnings,
-    this.hazardCount = 0,
-  });
+/// Uchwyt arkusza. Poza wyglądem ma zadanie: łapie gest przeciągania, którego
+/// sam [DraggableScrollableSheet] nie widzi (reaguje tylko wewnątrz swojej
+/// listy), a to za uchwyt sięga palec.
+class _Uchwyt extends StatelessWidget {
+  const _Uchwyt({required this.onDrag, required this.onDragEnd});
 
-  final PlannerModel model;
-  final String instanceName;
-  final VoidCallback onOpenWaypoints;
-  final VoidCallback onOpenProfile;
-  final VoidCallback onOpenAvoid;
-
-  /// `null`, gdy instancja nie ma geokodera.
-  final VoidCallback? onSearch;
-  final VoidCallback? onOpenSettings;
-  final VoidCallback? onOpenRegions;
-  final VoidCallback? onOpenOfflineRouting;
-  final VoidCallback? onOpenLink;
-  final VoidCallback? onOpenAi;
-
-  /// `null`, gdy warstwa AI jest wyłączona — wejścia po prostu nie ma,
-  /// zamiast martwego przycisku.
-  final VoidCallback? onPlanWithAi;
-  final VoidCallback? onLoop;
-  final bool enforcementWarnings;
-  final ValueChanged<bool>? onEnforcementWarnings;
-
-  /// Ile ostrzeżeń leży na policzonej trasie. Liczba jedzie do karty,
-  /// bo „są fotoradary” to informacja do podjęcia przed wyjazdem.
-  final int hazardCount;
+  final ValueChanged<double> onDrag;
+  final VoidCallback onDragEnd;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final route = model.route;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Material(
-            elevation: 4,
-            color: scheme.surface,
-            borderRadius: BorderRadius.circular(16),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.dns_outlined, size: 18, color: scheme.primary),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          instanceName,
-                          style: Theme.of(context).textTheme.titleMedium,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      _SettingsMenu(
-                        enforcementWarnings: enforcementWarnings,
-                        onEnforcementWarnings: onEnforcementWarnings,
-                        onOpenInstance: onOpenSettings,
-                        onOpenRegions: onOpenRegions,
-                        onOpenOfflineRouting: onOpenOfflineRouting,
-                        onOpenLink: onOpenLink,
-                        onOpenAi: onOpenAi,
-                      ),
-                    ],
-                  ),
-                  _SearchBar(onTap: onSearch),
-                  InkWell(
-                    onTap: onOpenWaypoints,
-                    borderRadius: BorderRadius.circular(12),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 4, vertical: 6),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.place_outlined, size: 20),
-                          const SizedBox(width: 6),
-                          Text(
-                            '${model.waypoints.length}',
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: route == null
-                                ? Text(
-                                    'Trasa niepoliczona',
-                                    style:
-                                        Theme.of(context).textTheme.bodyMedium,
-                                  )
-                                : _RouteSummaryRow(
-                                    route: route, loop: model.isLoop),
-                          ),
-                          if (hazardCount > 0) ...[
-                            Icon(Icons.warning_amber,
-                                size: 18, color: scheme.tertiary),
-                            const SizedBox(width: 2),
-                            Text('$hazardCount',
-                                style: Theme.of(context).textTheme.bodyMedium),
-                            const SizedBox(width: 6),
-                          ],
-                          const Icon(Icons.expand_more, size: 20),
-                        ],
-                      ),
-                    ),
-                  ),
-                  if (route?.source case final source?) _ZrodloTrasy(source: source),
-                ],
-              ),
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onVerticalDragUpdate: (d) => onDrag(d.delta.dy),
+      onVerticalDragEnd: (_) => onDragEnd(),
+      child: SizedBox(
+        height: 24,
+        width: double.infinity,
+        child: Center(
+          child: Container(
+            width: 40,
+            height: 4,
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.outlineVariant,
+              borderRadius: MotoRadius.sm,
             ),
           ),
-          const SizedBox(height: 8),
-          SizedBox(
-            height: 40,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              children: [
-                _Pill(
-                  icon: Icons.moving,
-                  label: model.profile.label,
-                  onTap: onOpenProfile,
-                ),
-                const SizedBox(width: 8),
-                _Pill(
-                  icon: Icons.block,
-                  label: model.avoid.isEmpty
-                      ? 'Unikaj'
-                      : 'Unikaj (${model.avoid.count})',
-                  active: model.avoid.isNotEmpty,
-                  onTap: onOpenAvoid,
-                ),
-                if (onLoop != null) ...[
-                  const SizedBox(width: 8),
-                  _Pill(icon: Icons.loop, label: 'Pętla', onTap: onLoop!),
-                ],
-                if (onPlanWithAi != null) ...[
-                  const SizedBox(width: 8),
-                  _Pill(
-                    icon: Icons.auto_awesome,
-                    label: 'Zdaniem',
-                    onTap: onPlanWithAi!,
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Pigułka ustawienia: nazwa tego, co jest ustawione teraz, a nie nazwa
-/// kategorii. Widać stan bez otwierania panelu.
-class _Pill extends StatelessWidget {
-  const _Pill({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.active = false,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-  final bool active;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final background = active ? scheme.primary : scheme.surface;
-    final foreground = active ? scheme.onPrimary : scheme.onSurface;
-    return Material(
-      elevation: 3,
-      color: background,
-      borderRadius: BorderRadius.circular(20),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 18, color: foreground),
-              const SizedBox(width: 8),
-              Text(label, style: TextStyle(color: foreground)),
-              const SizedBox(width: 4),
-              Icon(Icons.arrow_drop_down, size: 20, color: foreground),
-            ],
-          ),
         ),
       ),
     );
   }
 }
 
-/// Legenda nakładki „mapa krętości”.
+/// Trasa rysowana od startu do mety.
 ///
-/// Bez niej kolorowe kreski są ozdobą: nikt nie zgadnie, czy różowy
-/// znaczy „kręte”, czy „zamknięte”. Progi biorą się z tej samej miary,
-/// co encoded value `curvature` w GraphHopperze (beeline/długość),
-/// więc warstwa i profile mówią o tym samym.
-class _CurvyLegend extends StatelessWidget {
-  const _CurvyLegend();
+/// Animacja niesie treść, a nie ozdobę: pokazuje kierunek przejazdu i to,
+/// którędy trasa idzie, zanim oko samo prześledzi kreskę. Obwódka pod linią
+/// jest po to, żeby na mapie z żółtymi drogami trasa nie gubiła się przy
+/// każdym skrzyżowaniu.
+class _RysowanaTrasa extends StatelessWidget {
+  const _RysowanaTrasa({required this.points, this.runs = const []});
+
+  final List<fm.LatLng> points;
+
+  /// Trasa pocięta na odcinki wg krętości. Pusta lista znaczy „rysuj jednym
+  /// kolorem” — tak wygląda planer, dopóki nikt nie poprosił o mapę krętości.
+  final List<({List<fm.LatLng> points, core.CurvatureBand band})> runs;
+
+  /// Kolory pasm są **te same**, co w nakładce i w legendzie
+  /// ([MapStyle.curvyLegend]). Dwa różne czerwone na „bardzo kręte”
+  /// znaczyłyby, że trasa i mapa pod nią mówią o czymś innym.
+  static Color _kolor(BuildContext context, core.CurvatureBand band) =>
+      switch (band) {
+        core.CurvatureBand.mocno => const Color(0xFFD4145A),
+        core.CurvatureBand.krete => const Color(0xFFF26B0F),
+        core.CurvatureBand.lekko => const Color(0xFFF2B705),
+        // Prosto zostaje kolorem trasy: brak krętości to brak wyróżnienia,
+        // a nie czwarty kolor do odczytania.
+        core.CurvatureBand.prosto => context.tokens.routeLine,
+      };
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Material(
-        elevation: 2,
-        borderRadius: BorderRadius.circular(12),
-        color: scheme.surface.withValues(alpha: 0.92),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          // Wrap, a nie Row: trzy podpisy nie mieszczą się w jednym rzędzie
-          // na wąskim telefonie, a przy powiększonej czcionce systemowej
-          // tym bardziej. Drugi rząd kosztuje kilkanaście pikseli mapy —
-          // ścieśniony do nieczytelności podpis kosztuje całą legendę.
-          child: Wrap(
-            spacing: 12,
-            runSpacing: 4,
-            alignment: WrapAlignment.center,
-            children: [
-              for (final band in MapStyle.curvyLegend)
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 18,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: Color(band.color),
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      band.label,
-                      style: Theme.of(context).textTheme.labelSmall,
-                    ),
-                  ],
+    final tokens = context.tokens;
+    return TweenAnimationBuilder<double>(
+      // Klucz po tożsamości listy: nowa trasa rysuje się od nowa, ta sama
+      // (np. po przesunięciu mapy) nie mruga.
+      key: ValueKey(points),
+      tween: Tween(begin: 0, end: 1),
+      duration: MotoMotion.draw,
+      curve: Curves.easeOutCubic,
+      builder: (context, t, _) {
+        final count = (points.length * t).round().clamp(2, points.length);
+        final drawn = points.sublist(0, count);
+        return PolylineLayer(
+          polylines: [
+            // Obwódka zawsze pod spodem i zawsze cała: to ona odkleja trasę
+            // od mapy, niezależnie od tego, ilu kolorów użyjemy wyżej.
+            Polyline(points: drawn, strokeWidth: 9, color: tokens.routeCasing),
+            if (runs.isEmpty)
+              Polyline(points: drawn, strokeWidth: 5, color: tokens.routeLine)
+            else
+              for (final run in _przyciete(runs, count))
+                Polyline(
+                  points: run.points,
+                  strokeWidth: 5,
+                  color: _kolor(context, run.band),
                 ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _MapButton extends StatelessWidget {
-  const _MapButton({
-    required this.icon,
-    required this.tooltip,
-    this.onPressed,
-    this.selected = false,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback? onPressed;
-
-  /// Przycisk-przełącznik (mapa krętości) musi pokazywać stan warstwy.
-  /// Sama ikona tego nie niesie, a w słońcu i w rękawicy nikt nie będzie
-  /// zgadywał po kolorze kresek na mapie.
-  final bool selected;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      elevation: 3,
-      shape: const CircleBorder(),
-      color: selected ? scheme.primary : scheme.surface,
-      child: IconButton(
-        onPressed: onPressed,
-        icon: Icon(icon, color: selected ? scheme.onPrimary : null),
-        tooltip: tooltip,
-        // Rękawica potrzebuje celu większego niż domyślne 40 dp.
-        iconSize: 26,
-        padding: const EdgeInsets.all(12),
-        constraints: const BoxConstraints(minWidth: 52, minHeight: 52),
-      ),
-    );
-  }
-}
-
-/// Kropka „jesteś tu”. Bez niej pętla startująca „z Twojej lokalizacji”
-/// startowała z miejsca, którego nie było widać na mapie.
-class _HereDot extends StatelessWidget {
-  const _HereDot();
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: scheme.primary,
-        shape: BoxShape.circle,
-        border: Border.all(color: Colors.white, width: 3),
-        boxShadow: const [BoxShadow(blurRadius: 4, color: Colors.black38)],
-      ),
-    );
-  }
-}
-
-/// Punkt trasy: ksztalt mowi o roli, numer o kolejnosci.
-///
-/// Poprzednio kazdy punkt posredni byl takim samym kolkiem, wiec przy trzech
-/// nie dalo sie odczytac kolejnosci przejazdu. Kasowanie bylo dlugim
-/// przytrzymaniem bez zadnej wskazowki, ze w ogole jest mozliwe.
-class _WaypointPin extends StatelessWidget {
-  const _WaypointPin({
-    required this.waypoint,
-    required this.number,
-    required this.onTap,
-  });
-
-  final core.Waypoint waypoint;
-  final int number;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final (color, icon) = switch (waypoint.kind) {
-      core.WaypointKind.start => (Colors.green.shade700, Icons.trip_origin),
-      core.WaypointKind.finish => (scheme.primary, Icons.flag),
-      core.WaypointKind.via => (scheme.secondary, null),
-    };
-    return Tooltip(
-      message: 'Dotknij, by usunąć',
-      child: GestureDetector(
-        onTap: onTap,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: color,
-            shape: BoxShape.circle,
-            border: Border.all(color: scheme.onPrimary, width: 2),
-            boxShadow: const [BoxShadow(blurRadius: 4, color: Colors.black38)],
-          ),
-          child: Center(
-            child: icon != null
-                ? Icon(icon, size: 20, color: scheme.onPrimary)
-                : Text(
-                    '$number',
-                    style: TextStyle(
-                      color: scheme.onPrimary,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Dolny pasek akcji. Tylko to, co robi się z gotową (albo niegotową) trasą.
-class _ActionBar extends StatelessWidget {
-  const _ActionBar({
-    required this.model,
-    required this.attribution,
-    required this.onCalculate,
-    this.onExport,
-    this.onNavigate,
-  });
-
-  final PlannerModel model;
-
-  /// ODbL wymaga widocznej atrybucji przy mapie. Pasek jest nakladka, wiec
-  /// badge na mapie zostawalby pod nim — stad miejsce tutaj.
-  final String attribution;
-
-  final VoidCallback onCalculate;
-  final VoidCallback? onExport;
-  final VoidCallback? onNavigate;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      elevation: 8,
-      color: scheme.surface,
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Ostrzezenie profilu widoczne ZAWSZE. „Nie kazdy motocykl…"
-              // przy szutrze ma trafic do kierowcy przed wyjazdem, a nie
-              // po rozwinieciu panelu.
-              if (model.profile.warning != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Row(
-                    children: [
-                      Icon(Icons.warning_amber,
-                          size: 18, color: scheme.tertiary),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          model.profile.warning!,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              if (model.error != null) ...[
-                _ErrorRow(message: model.error!, kind: model.errorKind),
-                const SizedBox(height: 8),
-              ],
-              // Akcja główna dostaje całą szerokość — w rękawicy trafia
-              // się w nią bez celowania. Jazda i eksport idą niżej, żeby
-              // trzy podpisy nie ścisnęły się w jednym rzędzie na wąskim
-              // telefonie.
-              FilledButton.icon(
-                onPressed: model.canRoute && !model.busy ? onCalculate : null,
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(0, 52),
-                ),
-                icon: Icon(model.route == null ? Icons.route : Icons.refresh),
-                label: Text(
-                  !model.canRoute
-                      ? 'Dotknij mapy, by dodać punkty'
-                      : (model.route == null ? 'Wyznacz trasę' : 'Przelicz'),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  // Podpisy zamiast golych ikon: tooltip na ekranie
-                  // dotykowym nie istnieje, wiec ikona bez slowa to zagadka.
-                  Expanded(
-                    child: FilledButton.tonalIcon(
-                      onPressed: onNavigate,
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(0, 48),
-                      ),
-                      icon: const Icon(Icons.navigation),
-                      label: const Text('Jedź'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: FilledButton.tonalIcon(
-                      onPressed: onExport,
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(0, 48),
-                      ),
-                      icon: const Icon(Icons.ios_share),
-                      label: const Text('Udostępnij'),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Align(
-                alignment: Alignment.centerRight,
-                child: Text(
-                  attribution,
-                  style: Theme.of(context).textTheme.labelSmall,
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Blad zostaje na ekranie, dopoki uzytkownik czegos nie zmieni.
-///
-/// Wczesniej leciał znikajacym SnackBarem — komunikat w rodzaju „Punkt 2 lezy
-/// poza pobranym regionem" znikal, zanim dalo sie go powiazac z punktem.
-class _ErrorRow extends StatelessWidget {
-  const _ErrorRow({required this.message, this.kind});
-
-  final String message;
-  final core.RoutingErrorKind? kind;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final hint = switch (kind) {
-      core.RoutingErrorKind.pointOutOfBounds =>
-        'Przesuń punkt w obszar, dla którego instancja ma dane.',
-      core.RoutingErrorKind.pointNotFound =>
-        'Dotknij bliżej drogi — w tym miejscu nie ma nic przejezdnego.',
-      core.RoutingErrorKind.network =>
-        'Sprawdź, czy instancja jest osiągalna.',
-      _ => null,
-    };
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: scheme.errorContainer,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(Icons.error_outline, color: scheme.onErrorContainer, size: 20),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(message,
-                      style: TextStyle(color: scheme.onErrorContainer)),
-                  if (hint != null)
-                    Text(hint,
-                        style: Theme.of(context)
-                            .textTheme
-                            .bodySmall
-                            ?.copyWith(color: scheme.onErrorContainer)),
-                ],
-              ),
-            ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _RouteSummaryRow extends StatelessWidget {
-  const _RouteSummaryRow({required this.route, this.loop = false});
-
-  final core.Route route;
-  final bool loop;
-
-  @override
-  Widget build(BuildContext context) {
-    final km = (route.distanceM / 1000).toStringAsFixed(1);
-    final h = route.durationS ~/ 3600;
-    final min = (route.durationS % 3600) ~/ 60;
-    // Trzy liczby z ikonami nie mieszczą się w karcie na wąskim telefonie
-    // (a przy powiększonej czcionce systemowej tym bardziej). Wolę odrobinę
-    // mniejszy tekst niż żółto-czarną tapetę i uciętą wartość.
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: Alignment.centerLeft,
-      child: Row(
-        children: [
-          if (loop)
-            const Padding(
-              padding: EdgeInsets.only(right: 8),
-              child: Icon(Icons.loop, size: 18),
-            ),
-          _Stat(icon: Icons.straighten, value: '$km km'),
-          const SizedBox(width: 12),
-          _Stat(
-            icon: Icons.schedule,
-            value: h > 0 ? '$h h $min min' : '$min min',
-          ),
-          // Krętość pokazujemy odwróconą, bo „0.62” nic nie mówi,
-          // a „38% zakrętów” już tak. Przy pętli w ogóle jej nie pokazujemy:
-          // start pokrywa się z metą, więc iloraz „linia prosta / droga”
-          // degeneruje się do zera i każda pętla wychodzi „100% zakrętów”.
-          if (!loop) ...[
-            const SizedBox(width: 12),
-            _Stat(
-              icon: Icons.turn_sharp_right,
-              value: '${((1 - route.curvatureRatio) * 100).round()}%',
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _Stat extends StatelessWidget {
-  const _Stat({required this.icon, required this.value});
-
-  final IconData icon;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) => Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 16),
-          const SizedBox(width: 4),
-          Text(value, style: Theme.of(context).textTheme.bodyMedium),
-        ],
-      );
-}
-
-class _BusyChip extends StatelessWidget {
-  const _BusyChip({this.progress});
-
-  /// (policzone, wszystkie) wariantów pętli. Zwykła trasa to jedno
-  /// zapytanie i wraca w sekundę; pętla to kilkanaście, więc bez licznika
-  /// ekran wygląda na zawieszony i ludzie zabijają aplikację.
-  final (int, int)? progress;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = progress;
-    return Chip(
-      avatar: SizedBox(
-        width: 16,
-        height: 16,
-        child: CircularProgressIndicator(
-          strokeWidth: 2,
-          value: p == null ? null : p.$1 / p.$2,
-        ),
-      ),
-      label: Text(
-        p == null ? 'Liczę trasę…' : 'Układam pętlę… ${p.$1}/${p.$2}',
-      ),
-    );
-  }
-}
-
-/// Warianty pętli do porównania. Generator zwraca trzy różne trasy —
-/// pokazanie tylko najlepszej marnowałoby kilkanaście zapytań do silnika
-/// i odbierało wybór temu, kto zna okolicę lepiej niż scoring.
-class _LoopVariants extends StatelessWidget {
-  const _LoopVariants({
-    required this.variants,
-    required this.selected,
-    required this.onSelect,
-  });
-
-  final List<core.LoopCandidate> variants;
-  final int selected;
-  final ValueChanged<int> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    // Trzy pigułki z dystansem i krętością nie mieszczą się w szerokości
-    // telefonu — przy 411 dp wychodziły poza ekran. Pasek jedzie poziomo,
-    // a nie zawija się w drugi rząd: mapa jest ważniejsza niż wygoda
-    // układu i nie ma oddawać kolejnych 48 dp wysokości.
-    return SizedBox(
-      height: 48,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        itemCount: variants.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 8),
-        itemBuilder: (context, i) => ChoiceChip(
-          selected: i == selected,
-          onSelected: (_) => onSelect(i),
-          avatar: i == selected
-              ? null
-              : const Icon(Icons.turn_sharp_right, size: 18),
-          label: Text(_label(variants[i])),
-          tooltip: _details(variants[i]),
-        ),
-      ),
+        );
+      },
     );
   }
 
-  /// Na pigułce dystans i udział powtórzonych odcinków — to one różnicują
-  /// pętle. Krętości tu **nie ma** i nie może być: liczy się ją jako
-  /// „linia prosta / długość”, a przy pętli start pokrywa się z metą, więc
-  /// każdy wariant wychodzi „100% zakrętów”. Na emulatorze trzy różne pętle
-  /// pokazywały tę samą, bezużyteczną liczbę.
-  String _label(core.LoopCandidate c) {
-    final km = (c.route.distanceM / 1000).round();
-    final repeats = (c.score.repeatShare * 100).round();
-    return repeats == 0 ? '$km km · bez powtórek' : '$km km · $repeats% powtórek';
-  }
-
-  String _details(core.LoopCandidate c) {
-    final major = (c.score.majorRoadShare * 100).round();
-    final names = c.corridorNames.take(2).join(', ');
-    return [
-      'ocena ${(c.score.total * 100).round()}/100',
-      'drogi główne $major%',
-      if (names.isNotEmpty) 'przez $names',
-    ].join(' · ');
-  }
-}
-
-
-/// Ikona ostrzeżenia na mapie. Kształt niesie rodzaj — przy trasie
-/// z dziesięcioma punktami nikt nie czyta podpisów.
-IconData hazardIcon(core.HazardKind kind) => switch (kind) {
-      core.HazardKind.speedCamera => Icons.photo_camera,
-      core.HazardKind.sectionControl => Icons.linear_scale,
-      core.HazardKind.redLight => Icons.traffic,
-      core.HazardKind.levelCrossing => Icons.train,
-      core.HazardKind.sharpCurve => Icons.turn_sharp_right,
-      core.HazardKind.dangerousJunction => Icons.dangerous,
-      core.HazardKind.animalCrossing => Icons.pets,
-      core.HazardKind.looseGravel => Icons.grain,
-      core.HazardKind.slippery => Icons.water_drop,
-      core.HazardKind.unknown => Icons.warning_amber,
-    };
-
-class _HazardPin extends StatelessWidget {
-  const _HazardPin({required this.hazard, required this.onTap});
-
-  final core.Hazard hazard;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final label = const core.HazardText().label(hazard.kind);
-    return Tooltip(
-      message: hazard.name == null ? label : '$label — ${hazard.name}',
-      child: GestureDetector(
-        onTap: onTap,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: scheme.surface,
-            shape: BoxShape.circle,
-            border: Border.all(color: scheme.tertiary, width: 2),
-            boxShadow: const [BoxShadow(blurRadius: 3, color: Colors.black26)],
-          ),
-          child: Icon(hazardIcon(hazard.kind), size: 18, color: scheme.tertiary),
-        ),
-      ),
-    );
-  }
-}
-
-/// Pasek wyszukiwania celu.
-///
-/// Wygląda jak pole tekstowe, ale jest przyciskiem: klawiatura otwiera się
-/// dopiero w arkuszu wyników, gdzie jest na nią miejsce. Gdy instancja nie
-/// ma geokodera, pasek mówi to wprost — martwe pole byłoby gorsze.
-class _SearchBar extends StatelessWidget {
-  const _SearchBar({required this.onTap});
-
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final available = onTap != null;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Material(
-        color: scheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(24),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(24),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: Row(
-              children: [
-                Icon(
-                  available ? Icons.search : Icons.search_off,
-                  size: 20,
-                  color: scheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    available
-                        ? 'Szukaj miejsca'
-                        : 'Ta instancja nie ma wyszukiwarki',
-                    style: TextStyle(color: scheme.onSurfaceVariant),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Menu pod zębatką.
-///
-/// Ostrzeżenia o kontroli prędkości są przełącznikiem, a nie ustawieniem
-/// zakopanym gdzieś głębiej: w części krajów (Niemcy, §23 ust. 1c StVO)
-/// kierowcy nie wolno z nich korzystać w czasie jazdy i musi je wyłączyć
-/// przed przekroczeniem granicy, w rękawicy, jednym ruchem.
-class _SettingsMenu extends StatelessWidget {
-  const _SettingsMenu({
-    required this.enforcementWarnings,
-    required this.onEnforcementWarnings,
-    required this.onOpenInstance,
-    this.onOpenRegions,
-    this.onOpenOfflineRouting,
-    this.onOpenLink,
-    this.onOpenAi,
-  });
-
-  final bool enforcementWarnings;
-  final ValueChanged<bool>? onEnforcementWarnings;
-  final VoidCallback? onOpenInstance;
-  final VoidCallback? onOpenRegions;
-  final VoidCallback? onOpenOfflineRouting;
-  final VoidCallback? onOpenLink;
-  final VoidCallback? onOpenAi;
-
-  @override
-  Widget build(BuildContext context) {
-    return PopupMenuButton<void>(
-      icon: const Icon(Icons.settings_outlined),
-      tooltip: 'Ustawienia',
-      itemBuilder: (context) => [
-        if (onEnforcementWarnings != null)
-          PopupMenuItem<void>(
-            onTap: () => onEnforcementWarnings!(!enforcementWarnings),
-            child: Row(
-              children: [
-                Icon(enforcementWarnings
-                    ? Icons.check_box
-                    : Icons.check_box_outline_blank),
-                const SizedBox(width: 12),
-                const Expanded(child: Text('Ostrzegaj o kontroli prędkości')),
-              ],
-            ),
-          ),
-        if (onOpenRegions != null)
-          PopupMenuItem<void>(
-            onTap: onOpenRegions,
-            child: const Row(
-              children: [
-                Icon(Icons.download_for_offline_outlined),
-                SizedBox(width: 12),
-                Text('Regiony offline'),
-              ],
-            ),
-          ),
-        if (onOpenOfflineRouting != null)
-          PopupMenuItem<void>(
-            onTap: onOpenOfflineRouting,
-            child: const Row(
-              children: [
-                Icon(Icons.signal_cellular_off_outlined),
-                SizedBox(width: 12),
-                Expanded(child: Text('Routing bez zasięgu')),
-              ],
-            ),
-          ),
-        if (onOpenLink != null)
-          PopupMenuItem<void>(
-            onTap: onOpenLink,
-            child: const Row(
-              children: [
-                Icon(Icons.link),
-                SizedBox(width: 12),
-                // Expanded, bo menu bywa węższe niż napis — bez tego
-                // pozycja się rozlewa i Flutter przycina ją paskami.
-                Expanded(child: Text('Otwórz link z trasą')),
-              ],
-            ),
-          ),
-        if (onOpenAi != null)
-          PopupMenuItem<void>(
-            onTap: onOpenAi,
-            child: const Row(
-              children: [
-                Icon(Icons.auto_awesome_outlined),
-                SizedBox(width: 12),
-                Expanded(child: Text('Planowanie zdaniem')),
-              ],
-            ),
-          ),
-        PopupMenuItem<void>(
-          onTap: onOpenInstance,
-          child: const Row(
-            children: [
-              Icon(Icons.dns_outlined),
-              SizedBox(width: 12),
-              Text('Zmień instancję'),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// Opis i zastrzeżenia od warstwy AI.
-///
-/// Opis siedzi **pod** trasą, nie zamiast niej: liczby w karcie u góry
-/// pochodzą z silnika i to one są wiążące. Zastrzeżenia są tu po to, żeby
-/// „prosiłeś o wodospady, nie ma tu żadnego” nie zniknęło razem ze
-/// SnackBarem po trzech sekundach.
-class _AiCard extends StatelessWidget {
-  const _AiCard({
-    required this.description,
-    required this.notes,
-    required this.stops,
-    required this.onClose,
-  });
-
-  final String? description;
-  final List<String> notes;
-  final List<core.Poi> stops;
-  final VoidCallback onClose;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-      child: Material(
-        elevation: 3,
-        color: scheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 4, 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.auto_awesome, size: 18, color: scheme.primary),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text('Trasa ułożona ze zdania',
-                        style: Theme.of(context).textTheme.titleSmall),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close, size: 18),
-                    tooltip: 'Zamknij',
-                    onPressed: onClose,
-                  ),
-                ],
-              ),
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (description != null)
-                      Text(description!,
-                          style: Theme.of(context).textTheme.bodyMedium),
-                    if (stops.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        'Przez: ${stops.map((s) => s.label).join(' → ')}',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                    for (final note in notes) ...[
-                      const SizedBox(height: 6),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Icon(Icons.info_outline,
-                              size: 16, color: scheme.tertiary),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(note,
-                                style: Theme.of(context).textTheme.bodySmall),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+  /// Odcinki przycięte do tego, co zdążyła narysować animacja.
+  ///
+  /// Indeksy odcinków są liczone w tej samej przestrzeni, co [points], więc
+  /// wystarczy je odciąć na [count] — bez tego cała kolorowa trasa
+  /// pojawiałaby się od razu, a obwódka dojeżdżałaby do niej z opóźnieniem.
+  static List<({List<fm.LatLng> points, core.CurvatureBand band})> _przyciete(
+    List<({List<fm.LatLng> points, core.CurvatureBand band})> runs,
+    int count,
+  ) {
+    final out = <({List<fm.LatLng> points, core.CurvatureBand band})>[];
+    var zjedzone = 0;
+    for (final run in runs) {
+      // Sąsiednie odcinki dzielą punkt styku, więc każdy kolejny wnosi
+      // o jeden punkt mniej, niż ma.
+      final wnosi = out.isEmpty ? run.points.length : run.points.length - 1;
+      if (zjedzone + wnosi <= count) {
+        out.add(run);
+        zjedzone += wnosi;
+        continue;
+      }
+      final zostalo = count - zjedzone;
+      if (zostalo >= 2) {
+        out.add((points: run.points.sublist(0, zostalo), band: run.band));
+      }
+      break;
+    }
+    return out;
   }
 }
 
 /// Dwie drogi podania trasy dalej — plik i link.
 enum _ShareKind { gpx, link }
-
-/// Jednoliniowy pasek: czym policzono tę trasę i co z tego wynika.
-///
-/// Zostaje na ekranie, a nie znika jak SnackBar — to nie jest zdarzenie,
-/// tylko właściwość leżącej przed użytkownikiem trasy. Trasa z telefonu
-/// jest INNA niż ta z instancji, a nie gorszą wersją tej samej, i to jest
-/// jedyne miejsce, w którym da się to powiedzieć w chwili, gdy ma
-/// znaczenie.
-///
-/// Trasa z instancji nie pokazuje niczego: to jest stan domyślny i pasek
-/// przy każdej trasie byłby szumem.
-class _ZrodloTrasy extends StatelessWidget {
-  const _ZrodloTrasy({required this.source});
-
-  final core.RouteSource source;
-
-  @override
-  Widget build(BuildContext context) {
-    final zdania = _zdania();
-    if (zdania.isEmpty) return const SizedBox.shrink();
-
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 2, 4, 4),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            source.offline ? Icons.signal_cellular_off_outlined : Icons.cloud_outlined,
-            size: 15,
-            color: theme.colorScheme.outline,
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              zdania.join(' '),
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.outline),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  List<String> _zdania() {
-    final out = <String>[];
-
-    // Notatka o okolicznościach idzie pierwsza: „instancja nieosiągalna”
-    // tłumaczy, dlaczego w ogóle czytamy resztę.
-    final note = source.note;
-    if (note != null && note.isNotEmpty) out.add(note);
-
-    if (source.offline) {
-      if (source.usedCorridors) {
-        out.add('Policzone na telefonie; zakręty z bazy korytarzy '
-            '(przez: ${source.corridorNames.take(3).join(', ')}).');
-      } else {
-        // Brak korytarzy to nie drobiazg: bez nich silnik nie ma czym
-        // premiować zakrętów i trasa wychodzi wyraźnie prostsza.
-        out.add('Policzone na telefonie, bez bazy korytarzy — trasa jest '
-            'prostsza niż ta z instancji.');
-      }
-      if (source.degradedFrom != null) {
-        out.add('Offline nie zna nachyleń — użyto profilu „Maksimum zakrętów”.');
-      }
-    }
-    return out;
-  }
-}

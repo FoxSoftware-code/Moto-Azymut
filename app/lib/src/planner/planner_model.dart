@@ -13,6 +13,7 @@ class PlannerModel extends ChangeNotifier {
     ProfileTuning tuning = ProfileTuning.neutral,
     LoopPlanner? loopPlanner,
     this.corridors,
+    this.places,
     this.tripPlanner,
   })  : _loopPlanner = loopPlanner,
         _profiles = profiles,
@@ -28,6 +29,15 @@ class PlannerModel extends ChangeNotifier {
   /// planer pętli działa wtedy dalej, tylko snapuje do surowych punktów
   /// okręgu (i mówi o tym w [loopWarning]).
   final CorridorSource? corridors;
+
+  /// Indeks miejscowości do pętli „przez miejscowości”. `null`, gdy
+  /// instancja nie wystawia `/geocode/near` — tryb jest wtedy w arkuszu
+  /// wyszarzony, a nie ukryty.
+  final PlaceSource? places;
+
+  /// Ostatnio wybrany sposób obsadzania okręgu. Pamiętany, bo kto raz
+  /// wybrał pętlę przez miejscowości, ten zwykle chce jej znowu.
+  LoopAnchors loopAnchors = LoopAnchors.corridors;
 
   /// Planowanie zdaniem. `null`, gdy warstwa AI jest wyłączona albo
   /// instancja nie ma czym jej obsłużyć — wtedy wejścia do niej po prostu
@@ -49,6 +59,7 @@ class PlannerModel extends ChangeNotifier {
       LoopPlanner(
         routing: routing,
         corridors: corridors,
+        places: places,
         candidateCount: 8,
       );
 
@@ -336,9 +347,36 @@ class PlannerModel extends ChangeNotifier {
   ///
   /// Wbudowany `algorithm=round_trip` GraphHoppera zostaje **fallbackiem**:
   /// wchodzi dopiero wtedy, gdy własny generator nie ułoży niczego.
+  /// Co jest nie tak z tą pętlą — jednym zdaniem, albo `null`.
+  ///
+  /// Kolejność jest celowa: powtórki dotyczą **wyniku**, a brak bazy tylko
+  /// sposobu jego liczenia. Kierowcy, który dostał trasę w połowie
+  /// przejechaną dwa razy, nie interesuje, której bazy zabrakło.
+  String? _ostrzezenieDoPetli(
+      List<LoopCandidate> variants, LoopAnchors anchors) {
+    if (variants.any((v) => v.overRepeatLimit)) {
+      final najlepsza = variants
+          .map((v) => v.score.repeatShare)
+          .reduce((a, b) => a < b ? a : b);
+      return 'Z tego miejsca nie da się ułożyć pętli bez powtórek — '
+          'najlepsza ma ich ${(najlepsza * 100).round()}%. Spróbuj innego '
+          'dystansu albo ruszenia z innego punktu.';
+    }
+    if (anchors == LoopAnchors.corridors && corridors == null) {
+      return 'Pętla powstała bez bazy krętości: punkty trafiły tam, gdzie '
+          'wypadł okrąg, a nie na kręte drogi.';
+    }
+    if (anchors == LoopAnchors.places && places == null) {
+      return 'Ta instancja nie wystawia indeksu miejscowości — punkty '
+          'trafiły tam, gdzie wypadł okrąg.';
+    }
+    return null;
+  }
+
   Future<bool> planLoop({
     required LatLng start,
     required int distanceM,
+    LoopAnchors anchors = LoopAnchors.corridors,
     int? seed,
   }) async {
     if (_busy) return false;
@@ -349,11 +387,13 @@ class PlannerModel extends ChangeNotifier {
     _clearLoop();
     notifyListeners();
     try {
+      loopAnchors = anchors;
       final variants = await _loops.plan(
         start: start,
         distanceM: distanceM,
         profile: effectiveProfile,
         tuning: _tuning,
+        anchors: anchors,
         seed: seed,
         onProgress: (done, total) {
           if (generation != _generation) return;
@@ -363,10 +403,7 @@ class PlannerModel extends ChangeNotifier {
       );
       if (generation != _generation) return false;
       _loopVariants = variants;
-      _loopWarning = corridors == null
-          ? 'Pętla powstała bez bazy krętości: punkty trafiły tam, gdzie '
-              'wypadł okrąg, a nie na kręte drogi.'
-          : null;
+      _loopWarning = _ostrzezenieDoPetli(variants, anchors);
       _applyVariant(0);
       return true;
     } on RoutingException catch (e) {

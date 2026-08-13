@@ -57,6 +57,22 @@ void main() {
     expect(places[1].detail, 'Kielce, świętokrzyskie, Polska');
   });
 
+  test('jawny name:null nie psuje etykiety ulicy', () async {
+    // Geokoder instancji (scripts/geocode_server.py) wysyla `name: null`
+    // wprost, a nie pomija klucz - dla drogi etykieta ma i tak wyjsc
+    // z `street`.
+    transport.body = '''
+{"type":"FeatureCollection","features":[
+ {"type":"Feature","geometry":{"type":"Point","coordinates":[20.6338,50.8692]},
+  "properties":{"name":null,"street":"Henryka Sienkiewicza","city":"Kielce",
+                "state":"świętokrzyskie","country":"Polska","osm_value":"pedestrian"}}
+]}
+''';
+    final places = await geocoder.search('Sienkiewicza');
+    expect(places.single.label, 'Henryka Sienkiewicza');
+    expect(places.single.detail, 'Kielce, świętokrzyskie, Polska');
+  });
+
   test('obiekt bez geometrii wypada, reszta zostaje', () async {
     final places = await geocoder.search('cokolwiek');
     expect(places.length, 2);

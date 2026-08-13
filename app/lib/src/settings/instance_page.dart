@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/http_transport_impl.dart';
 import '../data/instance_config.dart';
+import '../ui/ui.dart';
 
 /// Podanie adresu instancji. Pierwszy ekran przy starcie i jedyne miejsce,
 /// w którym aplikacja dowiaduje się, z czym rozmawia — żadnego serwera
@@ -11,11 +12,19 @@ class InstancePage extends StatefulWidget {
     super.key,
     required this.transport,
     this.initialUrl,
+    this.note,
     required this.onConnected,
   });
 
   final HttpClientTransport transport;
   final Uri? initialUrl;
+
+  /// Powód, dla którego stoimy tutaj mimo zapamiętanego adresu — np. gdy
+  /// automatyczne połączenie przy starcie nie doszło do skutku. Bez tego
+  /// ekran wygląda dokładnie jak pierwsze uruchomienie i nie wiadomo,
+  /// czy to awaria, czy tak ma być.
+  final String? note;
+
   final void Function(InstanceConfig config) onConnected;
 
   @override
@@ -70,85 +79,120 @@ class _InstancePageState extends State<InstancePage> {
   @override
   Widget build(BuildContext context) {
     final probed = _probed;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Instancja')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Text(
-            'Podaj adres swojej instancji. Aplikacja nie ma domyślnego '
-            'serwera — postaw własny (docker compose) albo wpisz publiczny, '
-            'któremu ufasz.',
-            style: Theme.of(context).textTheme.bodyMedium,
+    return SettingsScaffold(
+      title: 'Instancja',
+      subtitle: 'Aplikacja nie ma domyślnego serwera — postaw własny '
+          '(docker compose) albo wpisz publiczny, któremu ufasz.',
+      children: [
+        if (widget.note != null) ...[
+          StatusBanner(
+            tone: StatusTone.warning,
+            message: widget.note!,
+            hint: 'Adres został zapamiętany — spróbuj połączyć się ponownie.',
           ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _controller,
-            keyboardType: TextInputType.url,
-            autocorrect: false,
-            decoration: const InputDecoration(
-              labelText: 'Adres instancji',
-              hintText: 'http://192.168.1.10:8080',
-              border: OutlineInputBorder(),
-            ),
-            onSubmitted: (_) => _probe(),
-          ),
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            onPressed: _busy ? null : _probe,
-            icon: _busy
-                ? const SizedBox(
-                    width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.wifi_find),
-            label: const Text('Sprawdź połączenie'),
-          ),
-          if (_error != null) ...[
-            const SizedBox(height: 12),
-            Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-          ],
-          if (probed != null) ...[
-            const SizedBox(height: 16),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(probed.name, style: Theme.of(context).textTheme.titleMedium),
-                    const SizedBox(height: 4),
-                    Text('Region: ${probed.region ?? 'nieznany'}'),
-                    // Data danych jest istotna produktowo: po niej widać,
-                    // czy instancja jest utrzymywana.
-                    Text('Dane z dnia: ${probed.dataBuilt ?? 'brak informacji'}'),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 6,
-                      children: [
-                        for (final e in probed.capabilities.entries)
-                          Chip(
-                            label: Text(e.key),
-                            avatar: Icon(
-                              e.value ? Icons.check : Icons.close,
-                              size: 16,
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(probed.attribution,
-                        style: Theme.of(context).textTheme.labelSmall),
-                    const SizedBox(height: 8),
-                    FilledButton(
-                      onPressed: () => widget.onConnected(probed),
-                      child: const Text('Używaj tej instancji'),
-                    ),
-                  ],
+          const SizedBox(height: MotoSpace.md),
+        ],
+        SectionCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _controller,
+                keyboardType: TextInputType.url,
+                autocorrect: false,
+                decoration: const InputDecoration(
+                  labelText: 'Adres instancji',
+                  hintText: 'http://192.168.1.10:8080',
                 ),
+                onSubmitted: (_) => _probe(),
+              ),
+              const SizedBox(height: MotoSpace.md),
+              FilledButton.icon(
+                onPressed: _busy ? null : _probe,
+                icon: _busy
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.wifi_find),
+                label: Text(_busy ? 'Sprawdzam…' : 'Sprawdź połączenie'),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: MotoSpace.md),
+                StatusBanner(
+                  tone: StatusTone.error,
+                  message: _error!,
+                  hint: 'Sprawdź adres i to, czy instancja odpowiada '
+                      'na /instance.json.',
+                ),
+              ],
+            ],
+          ),
+        ),
+
+        // Karta instancji pojawia się dopiero po udanej próbie — i wjeżdża
+        // płynnie, bo jest odpowiedzią na dotknięcie przycisku, a nie
+        // częścią ekranu, która nagle wyskakuje.
+        if (probed != null)
+          TweenAnimationBuilder<double>(
+            key: ValueKey(probed.baseUrl),
+            tween: Tween(begin: 0, end: 1),
+            duration: MotoMotion.normal,
+            curve: MotoMotion.curve,
+            builder: (context, t, child) => Opacity(
+              opacity: t,
+              child: Transform.translate(
+                offset: Offset(0, (1 - t) * 12),
+                child: child,
               ),
             ),
-          ],
-        ],
-      ),
+            child: SectionCard(
+              title: probed.name,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  InfoRow(
+                    icon: Icons.public,
+                    text: 'Region: ${probed.region ?? 'nieznany'}',
+                  ),
+                  // Data danych jest istotna produktowo: po niej widać,
+                  // czy instancja jest utrzymywana.
+                  InfoRow(
+                    icon: Icons.event_outlined,
+                    text: 'Dane z dnia: '
+                        '${probed.dataBuilt ?? 'brak informacji'}',
+                  ),
+                  const SizedBox(height: MotoSpace.sm),
+                  Wrap(
+                    spacing: MotoSpace.sm,
+                    runSpacing: MotoSpace.sm,
+                    children: [
+                      for (final e in probed.capabilities.entries)
+                        Chip(
+                          label: Text(e.key),
+                          avatar: Icon(
+                            e.value ? Icons.check : Icons.close,
+                            size: 16,
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: MotoSpace.md),
+                  Text(
+                    probed.attribution,
+                    style: Theme.of(context).textTheme.labelSmall,
+                  ),
+                  const SizedBox(height: MotoSpace.md),
+                  FilledButton(
+                    onPressed: () => widget.onConnected(probed),
+                    child: const Text('Używaj tej instancji'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

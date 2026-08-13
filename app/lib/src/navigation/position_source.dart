@@ -27,6 +27,44 @@ abstract class PositionSource {
   Future<bool> ensurePermission();
 }
 
+/// Czy pozycja ma iść także przy zgaszonym ekranie.
+///
+/// Osobny włącznik, a nie skutek uboczny subskrypcji pozycji: planer też
+/// czyta pozycję (kropka „jesteś tu"), a od patrzenia na mapę w domu nie ma
+/// prawa wstawać stałe powiadomienie i chodzić odbiornik.
+abstract class BackgroundLocation {
+  Future<void> setActive(bool active);
+}
+
+/// Usługa pierwszoplanowa na Androidzie, `allowsBackgroundLocationUpdates`
+/// na iOS — obie za tym samym kanałem, co reszta lokalizacji.
+class PlatformBackgroundLocation implements BackgroundLocation {
+  const PlatformBackgroundLocation();
+
+  static const _methods = MethodChannel('org.motorouter/location_control');
+
+  @override
+  Future<void> setActive(bool active) async {
+    try {
+      await _methods.invokeMethod<bool>(
+        active ? 'startBackground' : 'stopBackground',
+      );
+    } on Object catch (_) {
+      // Platforma bez tego kanału po prostu nie podaje pozycji w tle.
+      // Grupa działa dalej, tyle że kolega ze schowanym telefonem wygasa —
+      // i o tym mówi wprost ekran grupy.
+    }
+  }
+}
+
+/// Sterowane z kodu — testy nie mają startować usług systemowych.
+class RecordingBackgroundLocation implements BackgroundLocation {
+  final List<bool> calls = [];
+
+  @override
+  Future<void> setActive(bool active) async => calls.add(active);
+}
+
 /// Pozycja z `android.location.LocationManager` przez EventChannel.
 ///
 /// **Świadomie bez `geolocator`.** Ta wtyczka ciągnie

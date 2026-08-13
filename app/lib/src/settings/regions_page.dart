@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/region_store.dart';
 import '../data/regions_client.dart';
+import '../ui/ui.dart';
 
 /// Regiony offline: co instancja ma do pobrania, co już jest na telefonie
 /// i z czego korzysta mapa.
@@ -91,37 +92,33 @@ class _RegionsPageState extends State<RegionsPage> {
   Widget build(BuildContext context) {
     final store = widget.store;
     final progress = store.progress;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Regiony offline')),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
-        children: [
-          _OfflineNote(hasGraph: store.hasOfflineRouting),
-          if (widget.available.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text(
-                'Ta instancja nie wystawia regionów do pobrania. '
-                'Mapa działa wtedy tylko z zasięgiem.',
-              ),
+    return SettingsScaffold(
+      title: 'Regiony offline',
+      children: [
+        _OfflineNote(hasGraph: store.hasOfflineRouting),
+        if (widget.available.isEmpty)
+          const SectionCard(
+            child: Text(
+              'Ta instancja nie wystawia regionów do pobrania. '
+              'Mapa działa wtedy tylko z zasięgiem.',
             ),
-          for (final listing in widget.available)
-            _RegionTile(
-              listing: listing,
-              installed: store[listing.region.id],
-              progress: progress?.regionId == listing.region.id ? progress : null,
-              busyElsewhere: store.busy && progress?.regionId != listing.region.id,
-              active: widget.activeRegionId == listing.region.id,
-              onDownload: () => _download(listing),
-              onCancel: store.cancel,
-              onRemove: () {
-                final installed = store[listing.region.id];
-                if (installed != null) _remove(installed);
-              },
-              onUse: (use) => widget.onUseOffline(use ? listing.region.id : null),
-            ),
-        ],
-      ),
+          ),
+        for (final listing in widget.available)
+          _RegionTile(
+            listing: listing,
+            installed: store[listing.region.id],
+            progress: progress?.regionId == listing.region.id ? progress : null,
+            busyElsewhere: store.busy && progress?.regionId != listing.region.id,
+            active: widget.activeRegionId == listing.region.id,
+            onDownload: () => _download(listing),
+            onCancel: store.cancel,
+            onRemove: () {
+              final installed = store[listing.region.id];
+              if (installed != null) _remove(installed);
+            },
+            onUse: (use) => widget.onUseOffline(use ? listing.region.id : null),
+          ),
+      ],
     );
   }
 }
@@ -140,33 +137,16 @@ class _OfflineNote extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Card(
-      color: scheme.secondaryContainer,
-      elevation: 0,
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Row(
-          children: [
-            const Icon(Icons.info_outline),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                hasGraph
-                    // Trasa z telefonu jest INNA, nie gorszą wersją tej samej.
-                    // To zdanie ma to powiedzieć, zanim ktoś odkryje różnicę
-                    // w Bieszczadach.
-                    ? 'Pobrany region liczy trasy bez zasięgu. Silnik na '
-                        'telefonie nie zna krętości dróg, więc trasy będą inne '
-                        'niż te z instancji — szczegóły w „Routing bez zasięgu”.'
-                    : 'Pobrany region daje mapę bez zasięgu. Żeby liczyć trasy, '
-                        'dobierz do niego plik routingu — sama mapa to tło, '
-                        'nie trasy.',
-              ),
-            ),
-          ],
-        ),
-      ),
+    return StatusBanner(
+      tone: hasGraph ? StatusTone.success : StatusTone.info,
+      message: hasGraph
+          // Trasa z telefonu jest INNA, nie gorszą wersją tej samej. To zdanie
+          // ma to powiedzieć, zanim ktoś odkryje różnicę w Bieszczadach.
+          ? 'Pobrany region liczy trasy bez zasięgu. Silnik na telefonie nie '
+              'zna krętości dróg, więc trasy będą inne niż te z instancji — '
+              'szczegóły w „Routing bez zasięgu”.'
+          : 'Pobrany region daje mapę bez zasięgu. Żeby liczyć trasy, dobierz '
+              'do niego plik routingu — sama mapa to tło, nie trasy.',
     );
   }
 }
@@ -198,10 +178,24 @@ class _RegionTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final region = listing.region;
     final downloading = progress != null;
-    return Card(
-      margin: const EdgeInsets.symmetric(vertical: 4),
+    final scheme = Theme.of(context).colorScheme;
+    return AnimatedContainer(
+      duration: MotoMotion.normal,
+      curve: MotoMotion.curve,
+      margin: const EdgeInsets.only(bottom: MotoSpace.md),
+      decoration: BoxDecoration(
+        borderRadius: MotoRadius.lg,
+        color: scheme.surfaceContainerLow,
+        // Aktywny region ma obwódkę, a nie tylko przełącznik w środku:
+        // „skąd jest ta mapa” to pytanie zadawane z odległości ręki.
+        border: Border.all(
+          color: active ? scheme.primary : Colors.transparent,
+          width: 2,
+        ),
+      ),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+        padding: const EdgeInsets.fromLTRB(
+            MotoSpace.md, MotoSpace.md, MotoSpace.md, MotoSpace.sm),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -226,9 +220,19 @@ class _RegionTile extends StatelessWidget {
               ),
             _RozbicieRozmiarow(listing: listing, installed: installed),
             if (downloading) ...[
-              const SizedBox(height: 8),
-              LinearProgressIndicator(value: progress!.fraction),
-              const SizedBox(height: 4),
+              const SizedBox(height: MotoSpace.sm),
+              TweenAnimationBuilder<double>(
+                tween: Tween(begin: 0, end: progress!.fraction ?? 0),
+                duration: MotoMotion.normal,
+                builder: (context, value, _) => ClipRRect(
+                  borderRadius: MotoRadius.sm,
+                  child: LinearProgressIndicator(
+                    value: progress!.fraction == null ? null : value,
+                    minHeight: 6,
+                  ),
+                ),
+              ),
+              const SizedBox(height: MotoSpace.xs),
               Text(
                 '${formatBytes(progress!.received)} z '
                 '${formatBytes(progress!.total ?? listing.totalBytes)}',

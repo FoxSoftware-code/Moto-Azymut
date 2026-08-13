@@ -133,6 +133,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
+          # Ta sama wersja, co w app/.fvmrc - inaczej CI i biurko rozjezdzaja
+          # sie po cichu, a blad wyglada jak "u mnie dziala".
+          flutter-version: '3.35.4'
           channel: stable
 
       # Assety profili są kopią katalogu profiles/ (Flutter nie pakuje
@@ -156,6 +159,108 @@ jobs:
       - name: Testy
         working-directory: app
         run: flutter test
+
+      # `flutter analyze` nie tyka Kotlina, a warstwa platformowa to dzis
+      # MainActivity plus usluga pierwszoplanowa od pozycji w tle. Bez tego
+      # kroku literowka w Kotlinie wychodzi dopiero na telefonie.
+      - name: Build debugowy (kompiluje warstwe natywna)
+        working-directory: app
+        run: flutter build apk --debug
+
+      # Grupa dziala przez ten sam schemat, co plan trasy - rozdziela je host.
+      - name: Zaproszenie do grupy obsluzone przez system
+        run: |
+          grep -q 'android:host="grupa"' app/android/app/src/main/AndroidManifest.xml
+          # Pozycja w tle bez ACCESS_BACKGROUND_LOCATION: usluga startuje
+          # z pierwszego planu, wiec to uprawnienie jest zbedne - i ma takie
+          # zostac, bo kazde kolejne to material do audytu przed F-Droidem.
+          grep -q 'FOREGROUND_SERVICE_LOCATION' app/android/app/src/main/AndroidManifest.xml
+          # Szukamy DEKLARACJI, nie slowa: manifest wprost tlumaczy w komentarzu,
+          # dlaczego tego uprawnienia nie ma.
+          ! grep -q 'android:name="android.permission.ACCESS_BACKGROUND_LOCATION"' \
+            app/android/app/src/main/AndroidManifest.xml
+
+  # macOS to najdrozszy runner w tym repo (10x minuty na repo prywatnym),
+  # a job iOS jest jedynym, ktory go potrzebuje. Ten job kosztuje kilkanascie
+  # sekund na ubuntu i pozwala nie odpalac tamtego przy zmianie w skryptach
+  # pipeline'u czy w dokumentacji.
+  zmiany:
+    name: Co sie zmienilo
+    runs-on: ubuntu-latest
+    outputs:
+      app: ${{ steps.filtr.outputs.app }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Pelna historia: bez niej nie ma z czym porownac.
+          fetch-depth: 0
+      - id: filtr
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            baza="origin/${{ github.base_ref }}"
+          else
+            baza="${{ github.event.before }}"
+          fi
+          # Pierwszy push na galezi (albo push po force) nie ma sensownej bazy
+          # - wtedy budujemy, zamiast po cichu pominac.
+          if ! git cat-file -e "$baza^{commit}" 2>/dev/null; then
+            echo "app=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --name-only "$baza" HEAD | grep -q '^app/'; then
+            echo "app=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "app=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  ios:
+    name: iOS
+    runs-on: macos-latest
+    needs: zmiany
+    if: needs.zmiany.outputs.app == 'true'
+    steps:
+      - uses: actions/checkout@v4
+
+      # Kontrakt kanalow platformowych jest JEDEN dla obu platform - Dart nie
+      # ma prawa wiedziec, na czym stoi (ARCHITECTURE.md -> "Abstrakcje").
+      # Rozjazd nazw nie daje bledu kompilacji, tylko cisze w kanale.
+      - name: Kanaly platformowe zgodne z Androidem
+        run: |
+          for kanal in \
+            org.motorouter/location \
+            org.motorouter/location_control \
+            org.motorouter/links \
+            org.motorouter/links_events
+          do
+            grep -q "$kanal" app/ios/Runner/AppDelegate.swift \
+              || { echo "brak kanalu $kanal po stronie iOS"; exit 1; }
+            grep -q "$kanal" app/android/app/src/main/kotlin/org/motorouter/moto_router/MainActivity.kt \
+              || { echo "brak kanalu $kanal po stronie Androida"; exit 1; }
+          done
+
+      - name: Uprawnienia i schemat w Info.plist
+        run: |
+          plutil -lint app/ios/Runner/Info.plist
+          grep -q '<string>motorouter</string>' app/ios/Runner/Info.plist
+          grep -q 'NSCameraUsageDescription' app/ios/Runner/Info.plist
+          # Bez tego trybu pozycja gasnie razem z ekranem, a
+          # allowsBackgroundLocationUpdates rzuca wyjatkiem w locie.
+          grep -q 'UIBackgroundModes' app/ios/Runner/Info.plist
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.4'
+          channel: stable
+
+      - name: Zaleznosci
+        working-directory: app
+        run: flutter pub get
+
+      # Bez podpisywania: chodzi o to, zeby Swift sie skompilowal, a Podfile
+      # zgadzal z wtyczkami - czyli o rzeczy, ktorych dzis nie lapie nic.
+      - name: Build iOS
+        working-directory: app
+        run: flutter build ios --no-codesign --debug
 
   server:
     name: Stos serwerowy
@@ -181,6 +286,17 @@ jobs:
         run: |
           grep -qE '^persistence false' server/mosquitto.conf
           ! grep -qE '^persistence true' server/mosquitto.conf
+          # Retained wiadomosci oznaczalyby, ze wchodzacy do grupy dostaje
+          # cudza pozycje sprzed godziny - takze po zakonczeniu wyjazdu.
+          grep -qE '^retain_available false' server/mosquitto.conf
+
+      # Grupa ma dzialac przez JEDEN adres instancji, tak jak reszta zasobow.
+      # Wpisany na sztywno port brokera w instance.json jest bledny u kazdego
+      # poza autorem instancji.
+      - name: Broker wystawiony przez Caddy
+        run: |
+          grep -q 'reverse_proxy mqtt:9001' server/Caddyfile
+          ! grep -q 'ws://localhost' server/meta/instance.json
 
   licenses:
     name: Licencje
@@ -195,3 +311,15 @@ jobs:
           done
           grep -q "GNU GENERAL PUBLIC LICENSE" LICENSE
           grep -q "Apache License" profiles/LICENSE
+
+      # Publikacja w F-Droid wymaga braku zaleznosci zamknietych
+      # (ARCHITECTURE.md -> "Gotowosc na F-Droid"). Ta lista to nie kaprys:
+      # mobile_scanner ciagnie Google MLKit, geolocator - Play Services.
+      # Kazda z nich wchodzi do projektu jako "tylko jedna wtyczka".
+      - name: Bez zaleznosci zamknietych
+        run: |
+          # Komentarze wycinamy, bo pubspec TLUMACZY, dlaczego tych pakietow
+          # tu nie ma - i bez tego test wywracalby sie na wlasnym uzasadnieniu.
+          sed 's/#.*//' app/pubspec.yaml \
+            | grep -qE 'mobile_scanner|geolocator|firebase_|google_maps_flutter|google_mlkit|huawei_' \
+            && { echo "zaleznosc zamknieta w pubspec.yaml"; exit 1; } || true

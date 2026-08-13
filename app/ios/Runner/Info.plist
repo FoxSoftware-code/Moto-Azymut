@@ -12,6 +12,21 @@
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<!-- Zaproszenie do grupy i plan trasy przychodza tym samym schematem;
+	     rozdziela je host (motorouter://plan, motorouter://grupa), co robi
+	     Dart w isGroupLink. Wlasny schemat, a nie https: caly ladunek siedzi
+	     we fragmencie linku, wiec nie ma serwera do zweryfikowania. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>org.motorouter</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>motorouter</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
@@ -26,8 +41,17 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Aparat służy wyłącznie do odczytania kodu QR z zaproszeniem do grupy. Obraz nie jest zapisywany ani nigdzie wysyłany.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Pozycja jest potrzebna do nawigacji po trasie. Nie opuszcza urządzenia i nigdzie nie jest wysyłana.</string>
+	<string>Pozycja jest potrzebna do nawigacji po trasie i do pokazania Cię reszcie grupy, gdy do jakiejś dołączysz. Poza grupą nie opuszcza urządzenia.</string>
+	<!-- Bez tego trybu pozycja gasnie razem z ekranem, a kolega, ktory schowa
+	     telefon do kieszeni, znika reszcie grupy z mapy po 90 sekundach.
+	     Zgoda zostaje przy WhenInUse - patrz LocationBridge.setBackground. -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>

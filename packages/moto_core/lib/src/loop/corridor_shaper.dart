@@ -70,6 +70,15 @@ class CorridorRouteShaper {
   /// policzy i nikt nie zrozumie, skąd na mapie wzięła się pętelka.
   static const _minProgress = 0.02;
 
+  /// Jak blisko punktu użytkownika korytarz przestaje być korytarzem.
+  ///
+  /// Pętla z [LoopPlanner] przychodzi tu z kotwicami, które **same są**
+  /// środkami korytarzy. Shaper nie zna ich identyfikatorów (dostaje gołe
+  /// współrzędne), więc bez tego progu wstrzyknąłby ten sam punkt drugi
+  /// raz — raz jako przystanek użytkownika, raz jako `through`. W trasie
+  /// widać wtedy zdublowany punkt i mikropętelkę wokół niego.
+  static const _anchorGapM = 300.0;
+
   Future<ShapedRoute> shape(
     List<Waypoint> points,
     CorridorShaping config,
@@ -77,6 +86,7 @@ class CorridorRouteShaper {
     final locations = <ShapedLocation>[];
     final names = <String>[];
     final used = <int>{};
+    final anchors = [for (final w in points) w.position];
     var budget = config.maxVia;
 
     if (points.isNotEmpty) {
@@ -93,6 +103,7 @@ class CorridorRouteShaper {
           to: to,
           config: config,
           used: used,
+          anchors: anchors,
           budget: budget,
         );
         for (final corridor in injected) {
@@ -125,6 +136,7 @@ class CorridorRouteShaper {
     required LatLng to,
     required CorridorShaping config,
     required Set<int> used,
+    required List<LatLng> anchors,
     required int budget,
   }) async {
     final length = haversine(from, to);
@@ -161,6 +173,7 @@ class CorridorRouteShaper {
       for (final corridor in hits) {
         if (used.contains(corridor.id)) continue;
         if (!_surfaceAllowed(corridor, config)) continue;
+        if (_onAnchor(corridor.mid, anchors)) continue;
 
         // Postęp wzdłuż odcinka liczony rzutem środka korytarza. Musi
         // rosnąć, inaczej trasa cofa się po własnych śladach.
@@ -175,6 +188,14 @@ class CorridorRouteShaper {
       }
     }
     return out;
+  }
+
+  /// Czy korytarz to w praktyce jeden z punktów użytkownika.
+  static bool _onAnchor(LatLng mid, List<LatLng> anchors) {
+    for (final anchor in anchors) {
+      if (haversine(mid, anchor) < _anchorGapM) return true;
+    }
+    return false;
   }
 
   /// Filtr nawierzchni po stronie klienta, a nie nowy parametr

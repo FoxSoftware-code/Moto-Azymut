@@ -1,5 +1,7 @@
-# Uncomment this line to define a global platform for your project
-# platform :ios, '13.0'
+# Prog systemu. AppDelegate juz zaklada 13 (rozgalezienie na
+# `manager.authorizationStatus` dostepne od 14), a camera_avfoundation
+# wymaga co najmniej 12 - wpisane wprost, zeby CocoaPods nie zgadywal.
+platform :ios, '13.0'
 
 # CocoaPods analytics sends network stats synchronously affecting flutter build latency.
 ENV['COCOAPODS_DISABLE_STATS'] = 'true'

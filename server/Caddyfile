@@ -89,9 +89,21 @@
 		reverse_proxy ai-proxy:4000
 	}
 
-	# --- Geokoder (profil "full") -----------------------------------------
+	# --- Geokoder ----------------------------------------------------------
+	# Lokalny indeks z geocode_index.py. Kto woli pelnego Photona (profil
+	# "full"), zmienia tu jedna linijke na `reverse_proxy photon:2322` -
+	# ksztalt odpowiedzi jest ten sam, wiec aplikacja tego nie zauwazy.
 	handle /geocode* {
-		reverse_proxy photon:2322
+		reverse_proxy geocode:8083
+	}
+
+	# --- Jazda w grupie (MQTT po WebSockecie) --------------------------------
+	# Broker slucha na 9001, ale telefon ma znac JEDEN adres instancji, a nie
+	# liste portow - tak samo jak przy routingu i kaflach. Caddy przepuszcza
+	# tu upgrade do WebSocketa; samo 1883 zostaje na potrzeby klientow
+	# OwnTracks w LAN-ie.
+	handle /mqtt* {
+		reverse_proxy mqtt:9001
 	}
 
 	# --- Metadane instancji ------------------------------------------------

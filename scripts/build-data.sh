@@ -95,6 +95,18 @@ python3 "$HERE/poi_to_sqlite.py" \
   --input "poi_${NAME}.osm.pbf" \
   --output "poi_${NAME}.sqlite"
 
+# --- 5b. Indeks geokodera ----------------------------------------------------
+# Wyszukiwarka miejsc w plannerze. Photon (profil "full") potrzebuje zrzutu
+# per kontynent - 12.9 GB pobierania i kilkadziesiat GB indeksu na region,
+# ktory wazy 86 MB. Ten indeks liczy sie z tego samego pliku i wazy kilka MB,
+# a odpowiada w ksztalcie Photona, wiec aplikacja nie widzi roznicy.
+echo "==> Buduje indeks geokodera"
+python3 "$HERE/geocode_index.py" \
+  --input "${NAME}-latest.osm.pbf" \
+  --output "geocode_${NAME}.sqlite" \
+  ${REGION_LABEL:+--state "$REGION_LABEL"} \
+  ${GEOCODE_COUNTRY:+--country "$GEOCODE_COUNTRY"}
+
 # --- 6. Warstwa ostrzezen ----------------------------------------------------
 # Fotoradary i miejsca podwyzszonego ryzyka. Zrodla: OSM (ODbL) oraz - dla
 # Polski - otwarty wykaz GITD/CANARD (CC0). Komercyjne bazy (SCDB, Blitzer)
@@ -178,7 +190,17 @@ m["endpoints"]["hazards"] = "/hazards.geojson"
 has_poi = os.path.exists(os.path.join(data_dir, "poi_%s.sqlite" % name))
 m["capabilities"]["poi"] = has_poi
 m["endpoints"]["poi"] = "/poi"
+# Geokoder: bez indeksu aplikacja chowa wyszukiwarke miejsc, zamiast
+# wysylac zapytania pod /geocode, gdzie nikt nie odpowiada.
+has_geocode = os.path.exists(os.path.join(data_dir, "geocode_%s.sqlite" % name))
+m["capabilities"]["geocoding"] = has_geocode
+m["endpoints"]["geocode"] = "/geocode"
 m["endpoints"].setdefault("ai", "/ai")
+# Jazda w grupie. Broker jedzie w compose zawsze, ale telefon ma dostac
+# adres WZGLEDNY instancji (/mqtt przez Caddy), a nie port do zapamietania.
+# Wpisany na sztywno host jest tu blednym adresem u kazdego poza autorem.
+m["capabilities"]["group_ride"] = True
+m["endpoints"]["mqtt_ws"] = "/mqtt"
 with open(path, "w") as f:
     json.dump(m, f, indent=2, ensure_ascii=False)
     f.write("\n")

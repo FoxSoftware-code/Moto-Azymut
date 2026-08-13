@@ -1,0 +1,31 @@
+{
+  "generated": "2026-08-12",
+  "regions": [
+    {
+      "id": "swietokrzyskie",
+      "name": "świętokrzyskie",
+      "bounds": {
+        "min_lat": 50.17974,
+        "min_lon": 19.69901,
+        "max_lat": 51.3482399,
+        "max_lon": 21.8758
+      },
+      "min_zoom": 0,
+      "max_zoom": 14,
+      "data_built": "2026-08-12",
+      "files": [
+        {
+          "kind": "tiles",
+          "url": "/tiles/swietokrzyskie.pmtiles",
+          "size_bytes": 72536850
+        },
+        {
+          "kind": "curvy",
+          "url": "/tiles/curvy.pmtiles",
+          "size_bytes": 1631932
+        }
+      ],
+      "total_bytes": 74168782
+    }
+  ]
+}

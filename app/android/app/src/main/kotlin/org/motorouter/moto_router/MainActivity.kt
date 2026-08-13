@@ -2,6 +2,7 @@ package org.motorouter.moto_router
 
 import android.Manifest
 import android.content.Intent
+import android.os.Build
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
@@ -31,6 +32,13 @@ class MainActivity : FlutterActivity() {
     private val linksChannel = "org.motorouter/links"
     private val linkEventsChannel = "org.motorouter/links_events"
     private val permissionRequestCode = 4711
+    private val notificationRequestCode = 4713
+
+    /**
+     * Czy pozycja ma isc takze przy zgaszonym ekranie. Wlaczane z Dart-a przy
+     * dolaczeniu do grupy i przy starcie nawigacji.
+     */
+    private var background = false
 
     private var pendingPermission: MethodChannel.Result? = null
     private var locationListener: LocationListener? = null
@@ -42,6 +50,9 @@ class MainActivity : FlutterActivity() {
     private var initialLink: String? = null
     private var linkSink: EventChannel.EventSink? = null
 
+    /** Ostatni sink pozycji - usluga wysyla w ten sam kanal, co Activity. */
+    private var locationSink: EventChannel.EventSink? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
@@ -49,6 +60,18 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "requestPermission" -> requestLocationPermission(result)
+                    // Wlacznik uslugi pierwszoplanowej. Osobna metoda, a nie
+                    // skutek uboczny nasluchu pozycji: planer tez czyta
+                    // pozycje (kropka "jestes tu"), a od patrzenia na mape
+                    // w domu nie ma prawa wstawac stale powiadomienie.
+                    "startBackground" -> {
+                        setBackground(true)
+                        result.success(true)
+                    }
+                    "stopBackground" -> {
+                        setBackground(false)
+                        result.success(true)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -80,10 +103,13 @@ class MainActivity : FlutterActivity() {
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, eventsChannel)
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    locationSink = events
                     startUpdates(events)
                 }
 
                 override fun onCancel(arguments: Any?) {
+                    locationSink = null
+                    LocationService.sink = null
                     stopUpdates()
                 }
             })
@@ -140,8 +166,58 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /**
+     * Przelacza nasluch miedzy Activity a usluga pierwszoplanowa.
+     *
+     * W danej chwili nasluchuje dokladnie jedno z dwojga. Dwa rownoczesne
+     * listenery daly by podwojne odczyty w pierwszym planie - sesje w rdzeniu
+     * by to przetrawily, ale to jest balagan, ktorego nie widac az do chwili,
+     * gdy ktos liczy pakiety.
+     */
+    private fun setBackground(on: Boolean) {
+        if (background == on) return
+        background = on
+        if (on) {
+            requestNotificationPermission()
+            stopUpdates()
+            LocationService.sink = locationSink
+            val intent = Intent(this, LocationService::class.java)
+                .setAction(LocationService.ACTION_START)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+        } else {
+            LocationService.sink = null
+            stopService(Intent(this, LocationService::class.java))
+            startUpdates(locationSink)
+        }
+    }
+
+    /**
+     * Od API 33 powiadomienia wymagaja zgody. Usluga pierwszoplanowa dziala
+     * takze bez niej - po prostu bez widocznego powiadomienia - wiec pytamy
+     * i jedziemy dalej, zamiast blokowac dolaczenie do grupy na dialogu.
+     */
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        ActivityCompat.requestPermissions(
+            this,
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            notificationRequestCode
+        )
+    }
+
     private fun startUpdates(events: EventChannel.EventSink?) {
         if (events == null) return
+        // W tle nasluchuje usluga - Activity trzyma sie z dala od odbiornika.
+        if (background) return
         if (!hasPermission()) {
             events.error("permission", "Brak zgody na dostep do lokalizacji", null)
             return
@@ -190,6 +266,10 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         stopUpdates()
+        // Usluga przezywa ekran celowo (o to w niej chodzi), ale nie ma prawa
+        // przezyc aplikacji: bez silnika Fluttera nie ma komu odebrac pozycji.
+        LocationService.sink = null
+        stopService(Intent(this, LocationService::class.java))
         super.onDestroy()
     }
 }

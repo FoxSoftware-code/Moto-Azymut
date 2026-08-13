@@ -1,4 +1,17 @@
 import 'package:flutter/services.dart';
+import 'package:moto_core/moto_core.dart';
+
+/// Czy ten link jest zaproszeniem do grupy, a nie planem trasy.
+///
+/// Oba rodzaje linków mają ten sam schemat (`motorouter://`) i oba wożą
+/// base64 we fragmencie — różni je **wyłącznie host**. Rozstrzygamy więc po
+/// nim, a nie po tym, który parser się zgodzi: `GroupInvite._extractPayload`
+/// przyjmuje dowolny `schemat://…#ładunek` i dziś odrzuca plan trasy tylko
+/// dlatego, że ładunek ma inny kształt. To zbieg okoliczności, nie kontrakt —
+/// wystarczy zmiana formatu po jednej stronie, żeby trasa z czatu zaczęła
+/// otwierać pustą grupę.
+bool isGroupLink(String link) =>
+    Uri.tryParse(link.trim())?.host == GroupInvite.host;
 
 /// Linki przychodzące z systemu — trasa, którą ktoś przysłał na czacie.
 ///

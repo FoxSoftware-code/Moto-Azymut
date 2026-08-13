@@ -78,6 +78,30 @@ class _BrokenSource implements CorridorSource {
 
 void main() {
   group('CorridorRouteShaper', () {
+    test('nie wstrzykuje korytarza, który jest punktem użytkownika', () async {
+      // Pętla z LoopPlanner przychodzi tu z kotwicami, które SĄ środkami
+      // korytarzy. Na łamanej trasie kotwica z wcześniejszego odcinka
+      // rzutuje się w środek odcinka późniejszego — i bez odsiewu wchodzi
+      // drugi raz, tym razem jako `through`. Na mapie to zdublowany punkt
+      // i pętelka wokół niego.
+      const anchor = LatLng(50.0, 20.5);
+      const points = [
+        Waypoint(_start, kind: WaypointKind.start),
+        Waypoint(anchor),
+        Waypoint(LatLng(50.2, 20.7)),
+        Waypoint(LatLng(50.0, 21.0), kind: WaypointKind.finish),
+      ];
+      final shaper = CorridorRouteShaper(
+        source: _StaleSource([_corridor(1, anchor, name: 'kotwica')]),
+      );
+      final shaped = await shaper.shape(points, _config());
+      expect(shaped.injected, 0);
+      final onAnchor = shaped.locations
+          .where((l) => haversine(l.position, anchor) < 300)
+          .length;
+      expect(onAnchor, 1, reason: 'kotwica pojawia się w trasie dwa razy');
+    });
+
     test('przewleka trasę przez korytarze, punkty użytkownika zostają', () async {
       // Trzy korytarze rozłożone wzdłuż trasy, każdy blisko innej próbki.
       final shaper = CorridorRouteShaper(

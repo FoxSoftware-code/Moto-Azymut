@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:moto_core/moto_core.dart';
 
+import '../ui/ui.dart';
+
 /// Ustawienia routingu bez zasięgu.
 ///
 /// Ekran ma jedno zadanie poza przełącznikiem: **powiedzieć wprost, czym
@@ -9,7 +11,7 @@ import 'package:moto_core/moto_core.dart';
 /// aplikacja istnieje, i odkrycie jej po fakcie byłoby gorsze niż kilka
 /// zdań tutaj. Ten sam ton, co ekran warstwy AI, który wymienia dosłownie,
 /// co wychodzi z telefonu.
-class OfflineRoutingPage extends StatelessWidget {
+class OfflineRoutingPage extends StatefulWidget {
   const OfflineRoutingPage({
     super.key,
     required this.mode,
@@ -33,182 +35,180 @@ class OfflineRoutingPage extends StatelessWidget {
   /// krętości bez zasięgu.
   final bool hasCorridors;
 
-  bool get _ready => hasEngine && regionsWithGraph.isNotEmpty;
+  @override
+  State<OfflineRoutingPage> createState() => _OfflineRoutingPageState();
+}
+
+class _OfflineRoutingPageState extends State<OfflineRoutingPage> {
+  bool get _ready => widget.hasEngine && widget.regionsWithGraph.isNotEmpty;
+
+  ({StatusTone tone, String message}) get _stan {
+    // Dwie różne przyczyny „nie policzy”, dwa różne zdania: brak silnika to
+    // sprawa wersji aplikacji, brak grafu to jedno pobranie.
+    return switch ((widget.hasEngine, widget.regionsWithGraph.isEmpty)) {
+      (false, _) => (
+          tone: StatusTone.error,
+          message: 'Ta wersja aplikacji nie ma silnika routingu na telefonie. '
+              'Trasy liczy wyłącznie instancja.',
+        ),
+      (true, true) => (
+          tone: StatusTone.info,
+          message: 'Żaden pobrany region nie ma pliku routingu. Pobierz go na '
+              'ekranie regionów — sama mapa daje tło, nie trasy.',
+        ),
+      (true, false) => (
+          tone: StatusTone.success,
+          message: 'Trasy policzą się bez zasięgu w regionach: '
+              '${widget.regionsWithGraph.join(', ')}.',
+        ),
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('Routing bez zasięgu')),
-      body: ListView(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        children: [
-          _Stan(ready: _ready, hasEngine: hasEngine, regions: regionsWithGraph),
-          const Divider(height: 24),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-            child: Text('Czym liczyć trasy', style: theme.textTheme.titleSmall),
-          ),
-          RadioGroup<RoutingMode>(
-            groupValue: mode,
-            onChanged: (v) => v == null ? null : onModeChanged(v),
-            child: const Column(children: [
-          RadioListTile<RoutingMode>(
-            value: RoutingMode.auto,
-            title: Text('Instancja, a bez zasięgu telefon'),
-            subtitle: Text(
-              'Zalecane. Instancja zna krętość dróg, więc daje lepsze trasy; '
-              'telefon wchodzi dopiero, gdy nie ma połączenia.',
+    final stan = _stan;
+    return SettingsScaffold(
+      title: 'Routing bez zasięgu',
+      children: [
+        StatusBanner(tone: stan.tone, message: stan.message),
+        SectionCard(
+          title: 'Czym liczyć trasy',
+          child: RadioGroup<RoutingMode>(
+            groupValue: widget.mode,
+            onChanged: (v) => v == null ? null : widget.onModeChanged(v),
+            child: Column(
+              children: [
+                _Tryb(
+                  value: RoutingMode.auto,
+                  selected: widget.mode,
+                  title: 'Instancja, a bez zasięgu telefon',
+                  subtitle: 'Zalecane. Instancja zna krętość dróg, więc daje '
+                      'lepsze trasy; telefon wchodzi dopiero, gdy nie ma '
+                      'połączenia.',
+                ),
+                _Tryb(
+                  value: RoutingMode.preferOffline,
+                  selected: widget.mode,
+                  title: 'Zawsze telefon, gdy ma dane',
+                  subtitle: 'Dla jadących z wyłączonym transferem. Trasy będą '
+                      'inne niż te z instancji — patrz niżej.',
+                  disabled: !_ready,
+                ),
+                _Tryb(
+                  value: RoutingMode.onlineOnly,
+                  selected: widget.mode,
+                  title: 'Tylko instancja',
+                  subtitle: 'Pełna jakość profili także w kiepskim zasięgu. Bez '
+                      'połączenia trasa się nie policzy i aplikacja powie to '
+                      'wprost.',
+                ),
+              ],
             ),
           ),
-          RadioListTile<RoutingMode>(
-            value: RoutingMode.preferOffline,
-            title: Text('Zawsze telefon, gdy ma dane'),
-            subtitle: Text(
-              'Dla jadących z wyłączonym transferem. Trasy będą inne niż '
-              'te z instancji — patrz niżej.',
-            ),
+        ),
+        SectionCard(
+          title: 'Czym różni się trasa z telefonu',
+          // Rozwijana ta sekcja nie jest i nie będzie: to jest **powód
+          // istnienia tego ekranu**. Schowanie jej za dotknięciem znaczyłoby,
+          // że różnice odkrywa się dopiero na trasie.
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const InfoRow(
+                icon: Icons.turn_sharp_right,
+                text: 'Silnik na telefonie nie zna krętości dróg — nie ma '
+                    'czym premiować zakrętów. Zakręty biorą się z bazy '
+                    'krętych korytarzy, przez którą przewlekamy trasę.',
+              ),
+              InfoRow(
+                icon: widget.hasCorridors
+                    ? Icons.check_circle_outline
+                    : Icons.warning_amber,
+                highlight: !widget.hasCorridors,
+                text: widget.hasCorridors
+                    ? 'Baza korytarzy jest na telefonie — trasy offline '
+                        'będą kręte.'
+                    : 'Bazy korytarzy nie ma na telefonie. Bez niej trasy '
+                        'offline są wyraźnie prostsze. Dobierz ją na '
+                        'ekranie regionów.',
+              ),
+              const InfoRow(
+                icon: Icons.terrain,
+                text: 'Profil „Zakręty w górach” bez zasięgu schodzi do '
+                    '„Maksimum zakrętów”: silnik nie zna nachyleń, '
+                    'a korytarze nie mają wysokości.',
+              ),
+              const InfoRow(
+                icon: Icons.alt_route,
+                text: '„Boczne drogi” działa zgrubniej: telefon ma jedno '
+                    'pokrętło na drogi główne i nie odróżnia wojewódzkiej '
+                    'od powiatowej.',
+              ),
+              const InfoRow(
+                icon: Icons.trending_up,
+                text: 'Przewyższeń trasa z telefonu nie podaje w ogóle — '
+                    'lepsze to niż zero udające płaską trasę.',
+              ),
+              const InfoRow(
+                icon: Icons.loop,
+                text: 'Pętle nadal układa generator w aplikacji, ze '
+                    'zwykłych tras. Wbudowany generator instancji bez '
+                    'zasięgu nie działa.',
+              ),
+            ],
           ),
-          RadioListTile<RoutingMode>(
-            value: RoutingMode.onlineOnly,
-            title: Text('Tylko instancja'),
-            subtitle: Text(
-              'Pełna jakość profili także w kiepskim zasięgu. Bez połączenia '
-              'trasa się nie policzy i aplikacja powie to wprost.',
-            ),
-          ),
-            ]),
-          ),
-          const Divider(height: 24),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Text(
-              'Czym różni się trasa z telefonu',
-              style: theme.textTheme.titleSmall,
-            ),
-          ),
-          const _Fakt(
-            icon: Icons.turn_sharp_right,
-            text: 'Silnik na telefonie nie zna krętości dróg — nie ma czym '
-                'premiować zakrętów. Zakręty biorą się z bazy krętych '
-                'korytarzy, przez którą przewlekamy trasę.',
-          ),
-          _Fakt(
-            icon: hasCorridors ? Icons.check_circle_outline : Icons.warning_amber,
-            highlight: !hasCorridors,
-            text: hasCorridors
-                ? 'Baza korytarzy jest na telefonie — trasy offline będą kręte.'
-                : 'Bazy korytarzy nie ma na telefonie. Bez niej trasy offline '
-                    'są wyraźnie prostsze. Dobierz ją na ekranie regionów.',
-          ),
-          const _Fakt(
-            icon: Icons.terrain,
-            text: 'Profil „Zakręty w górach” bez zasięgu schodzi do „Maksimum '
-                'zakrętów”: silnik nie zna nachyleń, a korytarze nie mają '
-                'wysokości.',
-          ),
-          const _Fakt(
-            icon: Icons.alt_route,
-            text: '„Boczne drogi” działa zgrubniej: telefon ma jedno pokrętło '
-                'na drogi główne i nie odróżnia wojewódzkiej od powiatowej.',
-          ),
-          const _Fakt(
-            icon: Icons.trending_up,
-            text: 'Przewyższeń trasa z telefonu nie podaje w ogóle — lepsze to '
-                'niż zero udające płaską trasę.',
-          ),
-          const _Fakt(
-            icon: Icons.loop,
-            text: 'Pętle nadal układa generator w aplikacji, ze zwykłych tras. '
-                'Wbudowany generator instancji bez zasięgu nie działa.',
-          ),
-          const SizedBox(height: 24),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
 
-class _Stan extends StatelessWidget {
-  const _Stan({
-    required this.ready,
-    required this.hasEngine,
-    required this.regions,
+/// Tryb jako karta wyboru, a nie surowe radio.
+///
+/// Wybór jest tu decyzją o jakości tras na całą wyprawę, więc zajmuje tyle
+/// miejsca, ile trzeba, żeby dało się go podjąć raz i świadomie.
+class _Tryb extends StatelessWidget {
+  const _Tryb({
+    required this.value,
+    required this.selected,
+    required this.title,
+    required this.subtitle,
+    this.disabled = false,
   });
 
-  final bool ready;
-  final bool hasEngine;
-  final List<String> regions;
+  final RoutingMode value;
+  final RoutingMode selected;
+  final String title;
+  final String subtitle;
+
+  /// Tryb, którego ten telefon i tak nie wykona (brak silnika albo grafu).
+  /// Zostaje widoczny, bo tłumaczy, po co pobierać dane.
+  final bool disabled;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-
-    // Dwie różne przyczyny „nie policzy”, dwa różne zdania: brak silnika to
-    // sprawa wersji aplikacji, brak grafu to jedno pobranie.
-    final (IconData icon, Color color, String text) = switch ((hasEngine, regions.isEmpty)) {
-      (false, _) => (
-          Icons.error_outline,
-          scheme.error,
-          'Ta wersja aplikacji nie ma silnika routingu na telefonie. '
-              'Trasy liczy wyłącznie instancja.',
-        ),
-      (true, true) => (
-          Icons.info_outline,
-          scheme.secondary,
-          'Żaden pobrany region nie ma pliku routingu. Pobierz go na ekranie '
-              'regionów — sama mapa daje tło, nie trasy.',
-        ),
-      (true, false) => (
-          Icons.check_circle_outline,
-          scheme.primary,
-          'Trasy policzą się bez zasięgu w regionach: ${regions.join(', ')}.',
-        ),
-    };
-
+    final active = value == selected;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: color, size: 20),
-          const SizedBox(width: 12),
-          Expanded(child: Text(text)),
-        ],
-      ),
-    );
-  }
-}
-
-class _Fakt extends StatelessWidget {
-  const _Fakt({required this.icon, required this.text, this.highlight = false});
-
-  final IconData icon;
-  final String text;
-  final bool highlight;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final color = highlight ? theme.colorScheme.error : theme.colorScheme.outline;
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 18, color: color),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              text,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: highlight ? theme.colorScheme.error : null,
-              ),
-            ),
+      padding: const EdgeInsets.only(bottom: MotoSpace.sm),
+      child: AnimatedContainer(
+        duration: MotoMotion.fast,
+        curve: MotoMotion.curve,
+        decoration: BoxDecoration(
+          borderRadius: MotoRadius.md,
+          color: active ? scheme.secondaryContainer : null,
+          border: Border.all(
+            color: active ? scheme.primary : scheme.outlineVariant,
+            width: active ? 2 : 1,
           ),
-        ],
+        ),
+        child: RadioListTile<RoutingMode>(
+          value: value,
+          enabled: !disabled,
+          title: Text(title),
+          subtitle: Text(subtitle),
+          shape: const RoundedRectangleBorder(borderRadius: MotoRadius.md),
+        ),
       ),
     );
   }

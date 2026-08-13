@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_router/src/map/map_style.dart';
 import 'package:vector_tile_renderer/vector_tile_renderer.dart' as vtr;
@@ -41,6 +42,59 @@ void main() {
     for (final zoom in [8.0, 12.0, 14.0, 16.0]) {
       expect(theme.atZoom(zoom).layers, isNotEmpty, reason: 'zoom $zoom');
     }
+  });
+
+  group('wariant ciemny', () {
+    final rawDark =
+        File('assets/style/moto-basic-dark.json').readAsStringSync();
+    final dark = jsonDecode(rawDark) as Map<String, dynamic>;
+
+    test('styl parsuje się rendererem używanym w aplikacji', () {
+      final theme = vtr.ThemeReader().read(dark);
+      expect(theme.layers, isNotEmpty);
+      for (final zoom in [8.0, 12.0, 14.0, 16.0]) {
+        expect(theme.atZoom(zoom).layers, isNotEmpty, reason: 'zoom $zoom');
+      }
+    });
+
+    test('ma dokładnie te same warstwy co wariant jasny', () {
+      // Warstwa dodana tylko do jednego pliku to droga widoczna wyłącznie
+      // za dnia — błąd, którego nikt nie zauważy przed zmierzchem.
+      List<String> ids(Map<String, dynamic> style) => (style['layers'] as List)
+          .map((l) => (l as Map<String, dynamic>)['id'] as String)
+          .toList();
+      expect(ids(dark), ids(json));
+      expect((dark['sources'] as Map).keys, (json['sources'] as Map).keys);
+    });
+
+    test('różni się wyłącznie kolorami, nie filtrami ani zasięgiem zoomu', () {
+      // Ten sam zestaw dróg na obu wariantach: filtr rozjeżdżający się
+      // z jasnym oznacza mapę, która po zmroku pokazuje co innego.
+      final light = (json['layers'] as List).cast<Map<String, dynamic>>();
+      final night = (dark['layers'] as List).cast<Map<String, dynamic>>();
+      for (var i = 0; i < light.length; i++) {
+        for (final key in ['type', 'source', 'source-layer', 'filter',
+            'minzoom', 'maxzoom', 'layout']) {
+          expect(jsonEncode(night[i][key]), jsonEncode(light[i][key]),
+              reason: '${light[i]['id']} / $key');
+        }
+      }
+    });
+
+    test('tło jest naprawdę ciemne i zgodne z podglądem w ustawieniach', () {
+      // Podgląd palety rysuje trasę na tym kolorze, zanim wczyta się
+      // pierwszy kafel. Rozjazd = podgląd kłamiący o widoczności trasy.
+      String tlo(Map<String, dynamic> style) => ((style['layers'] as List)
+              .cast<Map<String, dynamic>>()
+              .firstWhere((l) => l['id'] == 'tlo')['paint']
+          as Map)['background-color'] as String;
+      expect(tlo(dark).toUpperCase(),
+          '#${MapStyle.backgroundDark.toARGB32().toRadixString(16).substring(2).toUpperCase()}');
+      expect(tlo(json).toUpperCase(),
+          '#${MapStyle.backgroundLight.toARGB32().toRadixString(16).substring(2).toUpperCase()}');
+      expect(MapStyle.background(Brightness.dark), MapStyle.backgroundDark);
+      expect(MapStyle.background(Brightness.light), MapStyle.backgroundLight);
+    });
   });
 
   group('mapa krętości', () {

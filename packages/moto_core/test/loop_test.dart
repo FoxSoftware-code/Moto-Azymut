@@ -200,6 +200,37 @@ void main() {
       expect(result.first.corridorNames.first, startsWith('korytarz'));
     });
 
+    test('kotwice nie powtarzają tego samego korytarza', () async {
+      // Promień snapowania (15 km) jest większy niż odstęp sąsiednich
+      // punktów okręgu przy tym dystansie, więc bez odsiewu wszystkie
+      // kotwice zjeżdżają się w jeden, najkrętszy korytarz.
+      const center = LatLng(49.5, 20.0);
+      final radius = 120000 / (2 * math.pi) * 0.65;
+      final corridors = InMemoryCorridorSource([
+        for (var i = 0; i < 8; i++)
+          Corridor(
+            id: i,
+            // Malejąca krętość: bez pamięci użytych korytarzy każdy punkt
+            // okręgu wybrałby id 0 jako najkrętszy w zasięgu.
+            curvature: 0.30 + i * 0.01,
+            lengthM: 2000,
+            mid: destination(center, radius, i * 45.0),
+            name: 'korytarz $i',
+          ),
+      ]);
+      final planner = LoopPlanner(
+          routing: StubRouting(), corridors: corridors, candidateCount: 4, resultCount: 3);
+      final result = await planner.plan(
+          start: center, distanceM: 120000, profile: _profile(), seed: 11);
+      for (final candidate in result) {
+        final keys = candidate.anchors
+            .map((a) => '${a.lat.toStringAsFixed(5)}:${a.lon.toStringAsFixed(5)}')
+            .toList();
+        expect(keys.toSet(), hasLength(keys.length),
+            reason: 'kotwice się powtarzają: $keys');
+      }
+    });
+
     test('pojedynczy nieudany wariant nie przerywa planowania', () async {
       var first = true;
       final routing = StubRouting(failFor: (_) {
@@ -265,4 +296,219 @@ void main() {
       expect(c.score.toString(), contains('LoopScore'));
     });
   });
+
+  group('próg powtórek', () {
+    /// Silnik, który zawsze zawraca tą samą drogą: jedzie do najdalszej
+    /// kotwicy i wraca po własnych śladach. Każda pętla ma wtedy ~50%
+    /// powtórek — dokładnie ten przypadek, który wychodził na telefonie.
+    final tamIzPowrotem = _TamIZPowrotem();
+
+    test('to próg decyduje, a nie ranking', () async {
+      // Ta sama trasa i ten sam ranking, dwa różne progi. Gdyby o wyniku
+      // decydowała sama waga w scoringu, oba przebiegi wyglądałyby tak samo.
+      Future<List<LoopCandidate>> zProgiem(double prog) => LoopPlanner(
+            routing: tamIzPowrotem,
+            candidateCount: 3,
+            maxRepeatShare: prog,
+          ).plan(
+            start: const LatLng(50, 20),
+            distanceM: 100000,
+            profile: _profile(),
+            seed: 7,
+          );
+
+      final luzny = await zProgiem(0.95);
+      final ostry = await zProgiem(0.05);
+
+      expect(luzny.every((c) => c.overRepeatLimit), isFalse,
+          reason: 'przy luźnym progu ta sama pętla przechodzi normalnie');
+      expect(ostry.every((c) => c.overRepeatLimit), isTrue,
+          reason: 'przy ostrym progu ta sama pętla jest oznaczona');
+    });
+
+    test('czysta pętla przechodzi bez oznaczenia', () async {
+      final out = await LoopPlanner(
+        routing: StubRouting(),
+        candidateCount: 6,
+        maxRepeatShare: 0.35,
+      ).plan(
+        start: const LatLng(50, 20),
+        distanceM: 100000,
+        profile: _profile(),
+        seed: 7,
+      );
+      expect(out, isNotEmpty);
+      for (final c in out) {
+        expect(c.score.repeatShare, lessThanOrEqualTo(0.35));
+        expect(c.overRepeatLimit, isFalse);
+      }
+    });
+
+    test('gdy nic nie mieści się w progu, wraca oznaczony najlepszy',
+        () async {
+      final planner = LoopPlanner(
+        routing: tamIzPowrotem,
+        candidateCount: 4,
+        maxRepeatShare: 0.05,
+      );
+      final out = await planner.plan(
+        start: const LatLng(50, 20),
+        distanceM: 100000,
+        profile: _profile(),
+        seed: 7,
+      );
+      // Pusta lista byłaby gorsza niż zła pętla z ostrzeżeniem: kierowca
+      // stoi na poboczu i chce jechać, a nie czytać, że się nie da.
+      expect(out, isNotEmpty);
+      expect(out.every((c) => c.overRepeatLimit), isTrue);
+    });
+
+    test('powtórki ważą tyle, co dystans i krętość', () {
+      const scorer = LoopScorer();
+      expect(scorer.repeatWeight, scorer.distanceWeight);
+      expect(scorer.repeatWeight, scorer.curvatureWeight);
+    });
+  });
+
+  group('LoopAnchors', () {
+    test('circle nie dociąga punktów do niczego', () async {
+      final korytarze = _JedenKorytarz();
+      final planner = LoopPlanner(
+        routing: StubRouting(),
+        corridors: korytarze,
+        candidateCount: 2,
+      );
+      await planner.plan(
+        start: const LatLng(50, 20),
+        distanceM: 100000,
+        profile: _profile(),
+        anchors: LoopAnchors.circle,
+        seed: 1,
+      );
+      expect(korytarze.zapytan, 0,
+          reason: 'sam okrąg nie ma po co pytać o korytarze');
+    });
+
+    test('places dociąga do miejscowości i nazywa je', () async {
+      final planner = LoopPlanner(
+        routing: StubRouting(),
+        places: _Miejscowosci(),
+        candidateCount: 2,
+      );
+      final out = await planner.plan(
+        start: const LatLng(50, 20),
+        distanceM: 100000,
+        profile: _profile(),
+        anchors: LoopAnchors.places,
+        seed: 1,
+      );
+      expect(out.first.placeNames, isNotEmpty);
+      expect(out.first.corridorNames, isEmpty,
+          reason: 'pętla przez miejscowości nie opisuje się korytarzami');
+    });
+
+    test('ta sama miejscowość nie ląduje w trasie dwa razy', () async {
+      final planner = LoopPlanner(
+        routing: StubRouting(),
+        places: _JednaMiejscowosc(),
+        candidateCount: 1,
+      );
+      final out = await planner.plan(
+        start: const LatLng(50, 20),
+        distanceM: 100000,
+        profile: _profile(),
+        anchors: LoopAnchors.places,
+        seed: 1,
+      );
+      final nazwy = out.first.placeNames;
+      expect(nazwy.toSet().length, nazwy.length);
+    });
+
+    test('brak źródła miejscowości nie wywraca planowania', () async {
+      final planner = LoopPlanner(routing: StubRouting(), candidateCount: 2);
+      final out = await planner.plan(
+        start: const LatLng(50, 20),
+        distanceM: 100000,
+        profile: _profile(),
+        anchors: LoopAnchors.places,
+        seed: 1,
+      );
+      expect(out, isNotEmpty, reason: 'schodzimy do gołego okręgu');
+      expect(out.first.placeNames, isEmpty);
+    });
+  });
+}
+
+/// Silnik jadący do celu i wracający tą samą drogą — pętla z ~50% powtórek.
+class _TamIZPowrotem implements RoutingProvider {
+  @override
+  bool get isOffline => true;
+
+  @override
+  bool get supportsRoundTrip => true;
+
+  @override
+  Future<Route> route(List<Waypoint> points, RouteProfile profile,
+      {ProfileTuning tuning = ProfileTuning.neutral}) async {
+    final a = points.first.position, b = points[points.length ~/ 2].position;
+    final tam = <LatLng>[
+      for (var s = 0; s <= 40; s++)
+        LatLng(a.lat + (b.lat - a.lat) * s / 40, a.lon + (b.lon - a.lon) * s / 40),
+    ];
+    final pts = [...tam, ...tam.reversed];
+    return Route(
+      points: pts,
+      distanceM: pathLength(pts),
+      durationS: 3600,
+      profileId: profile.id,
+      majorRoadShare: 0.1,
+    );
+  }
+
+  @override
+  Future<List<Route>> roundTrip(LatLng start, int distanceM, RouteProfile profile,
+          {ProfileTuning tuning = ProfileTuning.neutral, int? seed}) async =>
+      [await route([Waypoint(start), Waypoint(start)], profile)];
+}
+
+class _JedenKorytarz implements CorridorSource {
+  int zapytan = 0;
+
+  @override
+  Future<List<Corridor>> near(LatLng center, double radiusM,
+      {int limit = 8, double? maxCurvature}) async {
+    zapytan++;
+    return [
+      Corridor(id: 1, curvature: 0.7, lengthM: 4000, mid: center, name: 'Kręta'),
+    ];
+  }
+}
+
+class _Miejscowosci implements PlaceSource {
+  var _i = 0;
+
+  @override
+  Future<List<RankedPlace>> near(LatLng center, double radiusM,
+      {int limit = 12, int maxRank = 3}) async {
+    _i++;
+    return [
+      RankedPlace(
+        place: Place(position: center, label: 'Wieś $_i'),
+        rank: 2,
+      ),
+    ];
+  }
+}
+
+/// Indeks, który zawsze zwraca tę samą wieś — sprawdza pamięć użytych nazw.
+class _JednaMiejscowosc implements PlaceSource {
+  @override
+  Future<List<RankedPlace>> near(LatLng center, double radiusM,
+      {int limit = 12, int maxRank = 3}) async =>
+      [
+        RankedPlace(
+          place: Place(position: center, label: 'Wólka'),
+          rank: 2,
+        ),
+      ];
 }

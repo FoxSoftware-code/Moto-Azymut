@@ -29,11 +29,8 @@ void main() {
     // po co ta aplikacja istnieje.
     expect(find.textContaining('nie zna krętości dróg'), findsOneWidget);
 
-    // Reszta listy różnic leży poniżej zgięcia — ListView nie buduje
-    // elementów spoza ekranu, więc trzeba do nich dojechać.
-    await tester.drag(find.byType(ListView), const Offset(0, -600));
-    await tester.pumpAndSettle();
-
+    // Reszta listy różnic leży poniżej zgięcia, ale ekran ustawień buduje
+    // sekcje w całości — także to, czego jeszcze nie widać.
     expect(find.textContaining('Zakręty w górach'), findsOneWidget);
     expect(find.textContaining('Przewyższeń'), findsOneWidget);
     expect(find.textContaining('Pętle nadal układa'), findsOneWidget);

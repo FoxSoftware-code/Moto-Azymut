@@ -1,14 +1,17 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart' as core;
 import 'package:moto_router/src/data/instance_config.dart';
 import 'package:moto_router/src/planner/planner_model.dart';
 import 'package:moto_router/src/navigation/position_source.dart';
 import 'package:moto_router/src/map/map_style.dart';
+import 'package:moto_router/src/planner/planner_overlays.dart';
 import 'package:moto_router/src/planner/planner_page.dart';
 import 'package:vector_map_tiles/vector_map_tiles.dart';
 import 'package:vector_tile_renderer/vector_tile_renderer.dart' as vtr;
@@ -35,6 +38,21 @@ class _StubRouting implements core.RoutingProvider {
           core.LatLng start, int distanceM, core.RouteProfile profile,
           {core.ProfileTuning tuning = core.ProfileTuning.neutral, int? seed}) async =>
       throw UnimplementedError();
+}
+
+/// Liczenie, ktore trwa: bez tego `model.busy` gasnie w tym samym frame'ie
+/// i chip „Licze trase…” nigdy nie trafia nad arkusz.
+class _SlowRouting extends _StubRouting {
+  final _gate = Completer<void>();
+
+  void finish() => _gate.complete();
+
+  @override
+  Future<core.Route> route(List<core.Waypoint> points, core.RouteProfile profile,
+      {core.ProfileTuning tuning = core.ProfileTuning.neutral}) async {
+    await _gate.future;
+    return super.route(points, profile, tuning: tuning);
+  }
 }
 
 PlannerModel _model() => PlannerModel(
@@ -100,6 +118,38 @@ void main() {
 
     expect(find.text('128.4 km'), findsOneWidget);
     expect(find.text('2 h 30 min'), findsOneWidget);
+  });
+
+  testWidgets('chip „liczę” nie przebudowuje arkusza pod sobą',
+      (tester) async {
+    // Regresja: bez kluczy w stosie warunkowy chip przesuwal indeksy dzieci,
+    // Flutter dopasowywal `Positioned` po pozycji i budowal arkusz od nowa —
+    // nowy sheet podpinal kontroler, zanim stary zdazyl sie odpiac.
+    final routing = _SlowRouting();
+    final model = PlannerModel(routing: routing, profiles: [
+      core.RouteProfile.fromJsonString(
+          'curvy', '{"_comment":"c","distance_influence":15,"priority":[]}'),
+    ])
+      ..addWaypoint(const core.LatLng(50, 20))
+      ..addWaypoint(const core.LatLng(50.5, 20.5));
+
+    await tester.pumpWidget(MaterialApp(
+      home: PlannerPage(
+        model: model,
+        instance: _instance,
+        positions: StreamPositionSource(const Stream.empty()),
+      ),
+    ));
+    await tester.tap(find.text('Wyznacz trasę'));
+    await tester.pump();
+
+    expect(find.text('Liczę trasę…'), findsOneWidget);
+    expect(tester.takeException(), isNull,
+        reason: 'arkusz ma przetrwac pojawienie sie chipa nad soba');
+
+    routing.finish();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('przycisk nawigacji jest nieaktywny, dopóki nie ma trasy',
@@ -359,6 +409,118 @@ void main() {
         reason: 'licencja wymaga atrybucji przy danych');
   });
 
+  group('punkt trasy pod palcem', () {
+    Future<void> zPunktami(WidgetTester tester, PlannerModel model) async {
+      await tester.pumpWidget(MaterialApp(
+        home: PlannerPage(
+          model: model,
+          instance: _instance,
+          positions: StreamPositionSource(const Stream.empty()),
+        ),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('dotknięcie pinezki pokazuje punkt, a nie kasuje go',
+        (tester) async {
+      final model = _model()
+        ..addWaypoint(const core.LatLng(50, 20))
+        ..addWaypoint(const core.LatLng(50.1, 20.1));
+      await zPunktami(tester, model);
+
+      // `warnIfMissed`: pinezka siedzi w `Transform.scale` animacji
+      // wskoczenia, więc test trafia w jej wnętrze, a nie w sam widget.
+      await tester.tap(find.byType(WaypointPin).first, warnIfMissed: false);
+      await tester.pumpAndSettle();
+
+      expect(model.waypoints, hasLength(2),
+          reason: 'samo otwarcie nie zmienia trasy');
+      expect(find.text('Start'), findsOneWidget);
+      expect(find.text('50.00000, 20.00000'), findsOneWidget,
+          reason: 'najpierw trzeba wiedzieć, w co się trafiło');
+      expect(find.text('Przesuń'), findsOneWidget);
+      expect(find.text('Usuń'), findsOneWidget);
+    });
+
+    testWidgets('„Usuń" kasuje punkt i daje cofnięcie', (tester) async {
+      final model = _model()
+        ..addWaypoint(const core.LatLng(50, 20))
+        ..addWaypoint(const core.LatLng(50.1, 20.1));
+      await zPunktami(tester, model);
+
+      // `warnIfMissed`: pinezka siedzi w `Transform.scale` animacji
+      // wskoczenia, więc test trafia w jej wnętrze, a nie w sam widget.
+      await tester.tap(find.byType(WaypointPin).first, warnIfMissed: false);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Usuń'));
+      await tester.pumpAndSettle();
+
+      expect(model.waypoints, hasLength(1));
+      await tester.tap(find.text('Cofnij'));
+      await tester.pumpAndSettle();
+      expect(model.waypoints, hasLength(2));
+      expect(model.waypoints.first.position.lat, closeTo(50, 0.0001));
+    });
+
+    testWidgets('„Przesuń" przenosi punkt tam, gdzie dotknięto mapy',
+        (tester) async {
+      final model = _model()
+        ..addWaypoint(const core.LatLng(50, 20))
+        ..addWaypoint(const core.LatLng(50.1, 20.1));
+      await zPunktami(tester, model);
+
+      // `warnIfMissed`: pinezka siedzi w `Transform.scale` animacji
+      // wskoczenia, więc test trafia w jej wnętrze, a nie w sam widget.
+      await tester.tap(find.byType(WaypointPin).first, warnIfMissed: false);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Przesuń'));
+      await tester.pumpAndSettle();
+
+      // Tryb mówi o sobie na ekranie — inaczej dotknięcie mapy raz dodaje
+      // punkt, a raz przenosi, i nie widać dlaczego.
+      expect(find.text('Przenoszę punkt 1'), findsOneWidget);
+
+      final przed = model.waypoints.first.position;
+      // Mapa rozstrzyga dotknięcie dopiero po oknie na podwójne stuknięcie.
+      await tester.tapAt(const Offset(120, 320));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
+
+      expect(model.waypoints, hasLength(2),
+          reason: 'przenoszenie nie dokłada punktu');
+      expect(model.waypoints.first.position, isNot(przed));
+      expect(find.text('Przenoszę punkt 1'), findsNothing);
+
+      await tester.tap(find.text('Cofnij'));
+      await tester.pumpAndSettle();
+      expect(model.waypoints.first.position.lat, closeTo(przed.lat, 0.0001));
+      expect(model.waypoints.first.position.lon, closeTo(przed.lon, 0.0001));
+    });
+
+    testWidgets('„Anuluj" wraca do dodawania punktów', (tester) async {
+      final model = _model()
+        ..addWaypoint(const core.LatLng(50, 20))
+        ..addWaypoint(const core.LatLng(50.1, 20.1));
+      await zPunktami(tester, model);
+
+      // `warnIfMissed`: pinezka siedzi w `Transform.scale` animacji
+      // wskoczenia, więc test trafia w jej wnętrze, a nie w sam widget.
+      await tester.tap(find.byType(WaypointPin).first, warnIfMissed: false);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Przesuń'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Anuluj'));
+      await tester.pumpAndSettle();
+
+      // Mapa rozstrzyga dotknięcie dopiero po oknie na podwójne stuknięcie.
+      await tester.tapAt(const Offset(120, 320));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
+      expect(model.waypoints, hasLength(3),
+          reason: 'po anulowaniu dotknięcie mapy znowu dodaje punkt');
+    });
+  });
+
   testWidgets('bez geokodera pasek wyszukiwania mówi to wprost',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
@@ -518,6 +680,36 @@ void main() {
     });
   });
 
+  group('tryb ciemny mapy', () {
+    // Kafle nie biorą kolorów z ThemeData, tylko ze stylu wektorowego —
+    // bez tego mapa świeciła na biało pod ciemnym interfejsem.
+    Future<String> pump(WidgetTester tester, Brightness brightness) async {
+      await tester.pumpWidget(MaterialApp(
+        theme: ThemeData(brightness: brightness),
+        home: PlannerPage(
+          model: _model(),
+          instance: _instance,
+          mapStyle: _baseStyle(),
+          positions: StreamPositionSource(const Stream.empty()),
+        ),
+      ));
+      // Warstwa kafli nastawia po starcie jednorazowy timer (grid_layer).
+      await tester.pump(const Duration(seconds: 4));
+      return tester
+          .widget<VectorTileLayer>(find.byType(VectorTileLayer))
+          .theme
+          .id;
+    }
+
+    testWidgets('jasny motyw rysuje kafle wariantem dziennym', (tester) async {
+      expect(await pump(tester, Brightness.light), 'moto-basic');
+    });
+
+    testWidgets('ciemny motyw rysuje kafle wariantem nocnym', (tester) async {
+      expect(await pump(tester, Brightness.dark), 'moto-basic-dark');
+    });
+  });
+
   group('mapa krętości', () {
     testWidgets('instancja bez tej warstwy nie pokazuje przełącznika',
         (tester) async {
@@ -572,8 +764,113 @@ void main() {
       }
       expect(find.byTooltip('Ukryj mapę krętości'), findsOneWidget);
     });
+
+    /// Linia trasy zasłania nakładkę, więc po policzeniu trasy nie dało się
+    /// już zobaczyć, czy prowadzi kręto, czy prosto — kolory pod spodem
+    /// dotyczyły dróg **obok** niej. Trasa koloruje się więc sama, tymi
+    /// samymi kolorami, co legenda.
+    testWidgets('trasa koloruje się krętością, gdy warstwa jest włączona',
+        (tester) async {
+      final model = _kretyModel()
+        ..addWaypoint(const core.LatLng(50, 20))
+        ..addWaypoint(const core.LatLng(50.9, 21.4));
+      await model.calculate();
+
+      await tester.pumpWidget(MaterialApp(
+        home: PlannerPage(
+          model: model,
+          instance: _instance,
+          curvyStyle: _curvyStyle(),
+          curvyMap: true,
+          onCurvyMap: (_) {},
+          positions: StreamPositionSource(const Stream.empty()),
+        ),
+      ));
+      await tester.pump(const Duration(seconds: 4));
+
+      final kolory = _koloryTrasy(tester);
+      final zLegendy = {for (final b in MapStyle.curvyLegend) Color(b.color)};
+      expect(kolory.intersection(zLegendy), isNotEmpty,
+          reason: 'trasa ma nosić kolory z legendy krętości');
+    });
+
+    testWidgets('bez warstwy trasa zostaje jednokolorowa', (tester) async {
+      // Ta sama kręta trasa, co wyżej — różnicą jest wyłącznie przełącznik.
+      final model = _kretyModel()
+        ..addWaypoint(const core.LatLng(50, 20))
+        ..addWaypoint(const core.LatLng(50.9, 21.4));
+      await model.calculate();
+
+      await tester.pumpWidget(MaterialApp(
+        home: PlannerPage(
+          model: model,
+          instance: _instance,
+          curvyStyle: _curvyStyle(),
+          positions: StreamPositionSource(const Stream.empty()),
+        ),
+      ));
+      await tester.pump(const Duration(seconds: 4));
+
+      final kolory = _koloryTrasy(tester);
+      final zLegendy = {for (final b in MapStyle.curvyLegend) Color(b.color)};
+      expect(kolory.intersection(zLegendy), isEmpty,
+          reason: 'domyślny planer nie zmienia wyglądu trasy');
+    });
   });
 }
+
+/// Silnik zwracający serpentynę zamiast prostej — do sprawdzania, czy trasa
+/// koloruje się krętością. Zygzak co 40 m daje krętość daleko poniżej 0,7,
+/// czyli pasmo „bardzo kręte”.
+class _KretaRouting implements core.RoutingProvider {
+  @override
+  bool get isOffline => false;
+
+  @override
+  bool get supportsRoundTrip => false;
+
+  @override
+  Future<core.Route> route(List<core.Waypoint> points, core.RouteProfile profile,
+      {core.ProfileTuning tuning = core.ProfileTuning.neutral}) async {
+    const start = core.LatLng(50, 20);
+    final pts = <core.LatLng>[
+      for (var i = 0; i < 80; i++)
+        core.destination(
+          core.destination(start, i * 40.0, 90),
+          i.isEven ? 120 : -120,
+          0,
+        ),
+    ];
+    return core.Route(
+      points: pts,
+      distanceM: core.pathLength(pts),
+      durationS: 900,
+      profileId: profile.id,
+    );
+  }
+
+  @override
+  Future<List<core.Route>> roundTrip(
+          core.LatLng start, int distanceM, core.RouteProfile profile,
+          {core.ProfileTuning tuning = core.ProfileTuning.neutral,
+          int? seed}) async =>
+      throw UnimplementedError();
+}
+
+PlannerModel _kretyModel() => PlannerModel(
+      routing: _KretaRouting(),
+      profiles: [
+        core.RouteProfile.fromJsonString('curvy',
+            '{"_comment":"Maksimum zakrętów","distance_influence":15,"priority":[]}'),
+      ],
+    );
+
+/// Kolory linii trasy odczytane z drzewa — to jest to, co widzi użytkownik.
+Set<Color> _koloryTrasy(WidgetTester tester) => {
+      for (final layer in tester.widgetList<PolylineLayer>(
+          find.byType(PolylineLayer)))
+        for (final line in layer.polylines) line.color,
+    };
 
 /// Geokoder bez sieci. Zwraca jedno miasto albo nic.
 class _StubGeocoder implements core.Geocoder {
@@ -612,11 +909,28 @@ class _EmptyTiles implements VectorTileProvider {
   TileProviderType get type => TileProviderType.vector;
 }
 
+/// Mapa podstawowa: oba warianty jasności z prawdziwych assetów, źródło puste.
+MapStyle _baseStyle() {
+  vtr.Theme read(String asset) => vtr.ThemeReader().read(
+        jsonDecode(File(asset).readAsStringSync()) as Map<String, dynamic>,
+      );
+  return MapStyle(
+    theme: read(MapStyle.styleAsset),
+    darkTheme: read(MapStyle.darkStyleAsset),
+    providers: TileProviders({MapStyle.sourceName: _EmptyTiles()}),
+  );
+}
+
 /// Nakładka „mapa krętości” z prawdziwym stylem z assetów i pustym źródłem.
-MapStyle _curvyStyle() => MapStyle(
-      theme: vtr.ThemeReader().read(
-        jsonDecode(File('assets/style/curvy-overlay.json').readAsStringSync())
-            as Map<String, dynamic>,
-      ),
-      providers: TileProviders({MapStyle.curvySourceName: _EmptyTiles()}),
-    );
+MapStyle _curvyStyle() {
+  final theme = vtr.ThemeReader().read(
+    jsonDecode(File('assets/style/curvy-overlay.json').readAsStringSync())
+        as Map<String, dynamic>,
+  );
+  // Nakładka nie ma osobnego wariantu nocnego — tak samo jak w aplikacji.
+  return MapStyle(
+    theme: theme,
+    darkTheme: theme,
+    providers: TileProviders({MapStyle.curvySourceName: _EmptyTiles()}),
+  );
+}

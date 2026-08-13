@@ -17,14 +17,23 @@ import UIKit
 
   private let eventsChannel = "org.motorouter/location"
   private let controlChannel = "org.motorouter/location_control"
+  private let linksChannel = "org.motorouter/links"
+  private let linkEventsChannel = "org.motorouter/links_events"
 
   private let locations = LocationBridge()
+  private let links = LinkBridge()
 
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     GeneratedPluginRegistrant.register(with: self)
+
+    // Link, ktorym aplikacje uruchomiono. Odczytany tutaj, bo Flutter pyta
+    // o niego dopiero po zbudowaniu ekranu - dokladnie jak w MainActivity.kt.
+    if let url = launchOptions?[.url] as? URL {
+      links.initialLink = url.absoluteString
+    }
 
     if let controller = window?.rootViewController as? FlutterViewController {
       let messenger = controller.binaryMessenger
@@ -34,6 +43,15 @@ import UIKit
           switch call.method {
           case "requestPermission":
             self?.locations.requestPermission(result)
+          // Pozycja przy zgaszonym ekranie. Odpowiednik uslugi
+          // pierwszoplanowej z Androida - te same nazwy metod, bo Dart nie
+          // ma prawa wiedziec, na czym stoi.
+          case "startBackground":
+            self?.locations.setBackground(true)
+            result(true)
+          case "stopBackground":
+            self?.locations.setBackground(false)
+            result(true)
           default:
             result(FlutterMethodNotImplemented)
           }
@@ -41,9 +59,77 @@ import UIKit
 
       FlutterEventChannel(name: eventsChannel, binaryMessenger: messenger)
         .setStreamHandler(locations)
+
+      FlutterMethodChannel(name: linksChannel, binaryMessenger: messenger)
+        .setMethodCallHandler { [weak self] call, result in
+          switch call.method {
+          // Konsumowany raz: przebudowa ekranu nie ma wciagac tej samej
+          // trasy drugi raz.
+          case "takeInitialLink":
+            result(self?.links.takeInitialLink())
+          default:
+            result(FlutterMethodNotImplemented)
+          }
+        }
+
+      FlutterEventChannel(name: linkEventsChannel, binaryMessenger: messenger)
+        .setStreamHandler(links)
     }
 
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  /// Link do dzialajacej juz aplikacji: `motorouter://plan#…` albo
+  /// `motorouter://grupa#…`. Rozdzial robi Dart po hoscie (`isGroupLink`),
+  /// tak samo jak na Androidzie - tutaj przepuszczamy oba.
+  ///
+  /// Zwracamy `super`, a nie `true`: inaczej zabralibysmy linki wtyczkom,
+  /// ktore rejestruja wlasne schematy.
+  override func application(
+    _ app: UIApplication,
+    open url: URL,
+    options: [UIApplication.OpenURLOptionsKey: Any] = [:]
+  ) -> Bool {
+    links.deliver(url.absoluteString)
+    return super.application(app, open: url, options: options)
+  }
+}
+
+/// Most miedzy `ACTION_VIEW`-owym odpowiednikiem iOS a kanalami Fluttera.
+///
+/// Lustro `MainActivity.kt`: link, ktory przyszedl zanim Dart zaczal
+/// sluchac, czeka w `initialLink` zamiast zniknac - trafienie w link bez
+/// uruchomionej aplikacji jest typowym pierwszym kontaktem z nia.
+class LinkBridge: NSObject, FlutterStreamHandler {
+
+  var initialLink: String?
+  private var sink: FlutterEventSink?
+
+  func takeInitialLink() -> String? {
+    let link = initialLink
+    initialLink = nil
+    return link
+  }
+
+  func deliver(_ link: String) {
+    if let sink {
+      sink(link)
+    } else {
+      initialLink = link
+    }
+  }
+
+  func onListen(
+    withArguments arguments: Any?,
+    eventSink events: @escaping FlutterEventSink
+  ) -> FlutterError? {
+    sink = events
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    sink = nil
+    return nil
   }
 }
 
@@ -61,6 +147,27 @@ class LocationBridge: NSObject, CLLocationManagerDelegate, FlutterStreamHandler 
     // i kazda zmiana pozycji, bez progu odleglosci.
     manager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
     manager.distanceFilter = kCLDistanceFilterNone
+  }
+
+  // MARK: - Pozycja przy zgaszonym ekranie
+
+  /// Zostajemy przy zgodzie `WhenInUse`.
+  ///
+  /// Z wlaczonym trybem tla (`UIBackgroundModes: location` w Info.plist)
+  /// i `allowsBackgroundLocationUpdates` iOS podaje pozycje dalej takze po
+  /// zgaszeniu ekranu - z niebieska plakietka na gorze, ktora mowi
+  /// uzytkownikowi wprost, ze cos czyta jego polozenie. Zgoda `Always`
+  /// kosztowalaby drugi dialog i osobne uzasadnienie w App Store, a nie
+  /// dalaby tu nic wiecej: aplikacja nie sledzi nikogo w tle sama z siebie,
+  /// tylko wtedy, gdy uzytkownik jest w grupie albo w trasie.
+  func setBackground(_ on: Bool) {
+    if on {
+      manager.allowsBackgroundLocationUpdates = true
+      manager.showsBackgroundLocationIndicator = true
+    } else {
+      manager.showsBackgroundLocationIndicator = false
+      manager.allowsBackgroundLocationUpdates = false
+    }
   }
 
   // MARK: - Zgoda

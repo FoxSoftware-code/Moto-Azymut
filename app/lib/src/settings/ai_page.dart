@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../ui/ui.dart';
+
 /// Ustawienia warstwy AI.
 ///
 /// Domyślnie wyłączona i domyślnie pusta. To jedyne miejsce w aplikacji,
@@ -93,12 +95,15 @@ class _AiPageState extends State<AiPage> {
   @override
   Widget build(BuildContext context) {
     final endpoint = _current.baseUrl ?? widget.instanceEndpoint;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Planowanie zdaniem')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          SwitchListTile(
+    return SettingsScaffold(
+      title: 'Planowanie zdaniem',
+      subtitle: 'Model układa zamówienie i opis. Trasę liczy silnik, '
+          'a współrzędne biorą się z bazy instancji.',
+      children: [
+        SectionCard(
+          padding: const EdgeInsets.fromLTRB(
+              MotoSpace.lg, MotoSpace.sm, MotoSpace.lg, MotoSpace.sm),
+          child: SwitchListTile(
             value: _current.enabled,
             onChanged: endpoint == null
                 ? null
@@ -110,9 +115,11 @@ class _AiPageState extends State<AiPage> {
                     'dopóki jej nie włączysz.'),
             contentPadding: EdgeInsets.zero,
           ),
-          const SizedBox(height: 8),
-          const _Explainer(),
-          const SizedBox(height: 16),
+        ),
+        const _Explainer(),
+        SectionCard(
+          title: 'Dokąd wysyłać',
+          child: Column(children: [
           TextField(
             controller: _url,
             onEditingComplete: _saveUrl,
@@ -126,20 +133,18 @@ class _AiPageState extends State<AiPage> {
                   ? 'Ta instancja nie wystawia własnego proxy AI.'
                   : 'Puste = proxy instancji '
                       '„${widget.instanceName ?? 'tej instancji'}”.',
-              border: const OutlineInputBorder(),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: MotoSpace.lg),
           TextField(
             controller: _model,
             onChanged: (v) => _push(_current.copyWith(model: v.trim())),
             decoration: const InputDecoration(
               labelText: 'Model',
               hintText: 'np. llama3.1 albo gpt-4o-mini',
-              border: OutlineInputBorder(),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: MotoSpace.lg),
           TextField(
             controller: _key,
             obscureText: !_showKey,
@@ -148,7 +153,6 @@ class _AiPageState extends State<AiPage> {
               labelText: 'Klucz API (opcjonalny)',
               helperText: 'Własny Ollama w sieci domowej i proxy instancji '
                   'klucza nie potrzebują.',
-              border: const OutlineInputBorder(),
               suffixIcon: IconButton(
                 icon: Icon(_showKey ? Icons.visibility_off : Icons.visibility),
                 tooltip: _showKey ? 'Ukryj klucz' : 'Pokaż klucz',
@@ -156,8 +160,9 @@ class _AiPageState extends State<AiPage> {
               ),
             ),
           ),
-        ],
-      ),
+          ]),
+        ),
+      ],
     );
   }
 }
@@ -169,29 +174,22 @@ class _Explainer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Card(
-      color: scheme.surfaceContainerHighest,
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Co wychodzi z telefonu',
-                style: Theme.of(context).textTheme.titleSmall),
-            const SizedBox(height: 6),
-            const Text('• twoje zdanie („kręta pętla 200 km z Kielc”),\n'
-                '• liczby policzonej trasy: dystans, czas, krętość, nazwy '
-                'przystanków.'),
-            const SizedBox(height: 10),
-            Text('Czego model nie robi',
-                style: Theme.of(context).textTheme.titleSmall),
-            const SizedBox(height: 6),
-            const Text('• nie podaje współrzędnych — biorą się z bazy '
-                'OpenStreetMap tej instancji,\n'
-                '• nie opisuje trasy, której nie policzył silnik.'),
-          ],
-        ),
+    return SectionCard(
+      title: 'Co wychodzi z telefonu',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('• twoje zdanie („kręta pętla 200 km z Kielc”),\n'
+              '• liczby policzonej trasy: dystans, czas, krętość, nazwy '
+              'przystanków.'),
+          const SizedBox(height: MotoSpace.md),
+          Text('Czego model nie robi',
+              style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: MotoSpace.xs),
+          const Text('• nie podaje współrzędnych — biorą się z bazy '
+              'OpenStreetMap tej instancji,\n'
+              '• nie opisuje trasy, której nie policzył silnik.'),
+        ],
       ),
     );
   }

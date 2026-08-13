@@ -6,8 +6,9 @@ import 'package:latlong2/latlong.dart' as fm;
 import 'package:moto_core/moto_core.dart' as core;
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import '../group/group_controller.dart';
 import '../map/map_style.dart';
-import '../planner/planner_page.dart' show hazardIcon;
+import '../ui/ui.dart';
 import 'navigation_controller.dart';
 import 'position_source.dart';
 
@@ -22,9 +23,26 @@ const _text = core.ManeuverText();
 /// horyzontowi — czyli droga pnąca się w górę ekranu.
 const _pitch = 48 * math.pi / 180;
 
-/// Siła perspektywy (punkt zbiegu). Wyżej = mocniejszy efekt głębi
-/// i mocniej rozjeżdżające się dotknięcia.
-const _perspective = 0.0011;
+/// Siła perspektywy, wyrażona jako **powiększenie najbliższej krawędzi**
+/// planu względem środka kadru. Wyżej = mocniejszy efekt głębi i mocniej
+/// rozjeżdżające się dotknięcia.
+///
+/// Uwaga na to, czym ta liczba **nie** jest: wpisem `(3,2)` macierzy.
+/// Wpis macierzy działa na piksele, więc ta sama wartość daje inny efekt
+/// przy innej wysokości mapy — a mapa dostaje wysokość ekranu razy
+/// [_overscan]. Przy stałym wpisie dzielnik perspektywy `w` schodzi do zera
+/// na krawędzi kadru gdzieś koło 816 pt wysokości ekranu, czyli **poniżej
+/// wysokości typowego telefonu**: bliższa połowa mapy ląduje za okiem
+/// i izometria przestaje się rysować. Dlatego wpis liczy się z wysokości
+/// (patrz [_perspectiveEntry]), a nie stoi tu na sztywno.
+const _nearZoom = 2.0;
+
+/// Wpis `(3,2)` macierzy dla mapy o wysokości [mapH].
+///
+/// Dobrany tak, żeby dzielnik perspektywy na bliższej krawędzi wyszedł
+/// dokładnie `1 / [_nearZoom]` — niezależnie od tego, jak wysoki jest ekran.
+double _perspectiveEntry(double mapH) =>
+    (1 - 1 / _nearZoom) * 2 / (math.sin(_pitch) * mapH);
 
 /// Ile trzeba dorysować ponad ekran, żeby pochylona mapa nie kończyła się
 /// pustym pasem u góry ani jasnymi trójkątami w dolnych rogach: perspektywa
@@ -121,6 +139,8 @@ class NavigationPage extends StatefulWidget {
     this.mapStyle,
     this.attribution,
     this.initialViewMode = NavViewMode.isometric3d,
+    this.palette = MotoPalette.ziemia,
+    this.group,
   });
 
   final NavigationController controller;
@@ -134,9 +154,17 @@ class NavigationPage extends StatefulWidget {
   /// a nie tylko na ekranie planowania.
   final String? attribution;
 
+  /// Jazda w grupie, gdy jakaś stoi. Ekran jazdy jej nie prowadzi — tylko
+  /// pokazuje: znaczniki kolegów na mapie i pasek, gdy komuś coś się stało.
+  final GroupController? group;
+
   /// Tryb kamery na starcie. Wstrzykiwany, żeby testy nie musiały klikać
   /// przez cykl przycisku.
   final NavViewMode initialViewMode;
+
+  /// Paleta aplikacji. Ekran jazdy buduje z niej **własny** motyw, bo jasność
+  /// bierze się tu z pory doby, a nie z ustawienia systemu.
+  final MotoPalette palette;
 
   @override
   State<NavigationPage> createState() => _NavigationPageState();
@@ -163,10 +191,44 @@ class _NavigationPageState extends State<NavigationPage> {
 
   NavigationController get controller => widget.controller;
 
+  /// Jasność ekranu jazdy wyliczona z pory doby i pozycji.
+  ///
+  /// Nie z ustawienia systemu: telefon w uchwycie w pełnym słońcu ma świecić
+  /// jasno mimo ciemnego motywu systemu, a po zmierzchu zgasnąć, nawet gdy
+  /// system stoi na jasnym. Nikt nie grzebie w ustawieniach o zmierzchu,
+  /// w kasku, na poboczu.
+  late Brightness _jasnosc = _policzJasnosc();
+
+  /// Kiedy ostatnio to liczyliśmy. Słońce nie zachodzi co sekundę, a pozycja
+  /// przychodzi kilka razy na sekundę — przeliczanie przy każdej byłoby
+  /// spalaniem baterii na astronomię.
+  DateTime _jasnoscZ = DateTime.now();
+
+  Brightness _policzJasnosc() {
+    // Bez fixa bierzemy początek trasy: jest bliżej prawdy niż cokolwiek
+    // innego, co mamy pod ręką, a strefa czasowa i tak jest urządzenia.
+    final gdzie =
+        controller.lastPosition?.position ?? controller.route.points.first;
+    return core.SolarClock.isDaylight(gdzie, DateTime.now())
+        ? Brightness.light
+        : Brightness.dark;
+  }
+
+  void _odswiezJasnosc() {
+    final teraz = DateTime.now();
+    if (teraz.difference(_jasnoscZ) < const Duration(minutes: 5)) return;
+    _jasnoscZ = teraz;
+    final next = _policzJasnosc();
+    if (next != _jasnosc) setState(() => _jasnosc = next);
+  }
+
   @override
   void initState() {
     super.initState();
     controller.addListener(_onChanged);
+    // Grupa zmienia się niezależnie od nawigacji - kolega odpada od kolumny
+    // także wtedy, gdy my jedziemy prosto i żaden manewr nie nadchodzi.
+    widget.group?.addListener(_onChanged);
     WakelockPlus.enable();
     unawaitedStart();
   }
@@ -177,6 +239,7 @@ class _NavigationPageState extends State<NavigationPage> {
 
   void _onChanged() {
     if (!mounted) return;
+    _odswiezJasnosc();
     setState(() {});
     if (!_following || !_mapReady) return;
     final snapped = controller.state?.snapped;
@@ -258,6 +321,9 @@ class _NavigationPageState extends State<NavigationPage> {
   @override
   void dispose() {
     controller.removeListener(_onChanged);
+    // Kontroler grupy przeżywa ten ekran (właścicielem jest aplikacja), więc
+    // odpinamy się od niego, ale go nie niszczymy.
+    widget.group?.removeListener(_onChanged);
     WakelockPlus.disable();
     super.dispose();
   }
@@ -271,8 +337,9 @@ class _NavigationPageState extends State<NavigationPage> {
   /// przy perspektywie tylko przybliżenie), a mapa musi być rysowana
   /// z zapasem, żeby pochylona nie odsłaniała pustego tła u góry.
   /// Prawdziwe pochylenie kamery wymagałoby MapLibre (patrz ARCHITECTURE.md).
-  Widget _mapViewport(core.NavigationState? state, core.Route route) {
-    final map = _map3d(state, route);
+  Widget _mapViewport(
+      BuildContext context, core.NavigationState? state, core.Route route) {
+    final map = _map3d(context, state, route);
     if (_mode != NavViewMode.isometric3d) return map;
     return ClipRect(
       child: LayoutBuilder(
@@ -292,7 +359,7 @@ class _NavigationPageState extends State<NavigationPage> {
               child: Transform(
                 alignment: Alignment.center,
                 transform: Matrix4.identity()
-                  ..setEntry(3, 2, _perspective)
+                  ..setEntry(3, 2, _perspectiveEntry(h * _overscan))
                   ..rotateX(-_pitch),
                 child: map,
               ),
@@ -303,8 +370,9 @@ class _NavigationPageState extends State<NavigationPage> {
     );
   }
 
-  Widget _map3d(core.NavigationState? state, core.Route route) {
-    final scheme = Theme.of(context).colorScheme;
+  /// [context] jest **z wnętrza** motywu jazdy, a nie ze stanu: kolory trasy
+  /// mają iść za jasnością wyliczoną z pory doby, a nie za motywem aplikacji.
+  Widget _map3d(BuildContext context, core.NavigationState? state, core.Route route) {
     final (behind, ahead) = _split(route, state?.traveledM ?? 0);
     return FlutterMap(
       mapController: _map,
@@ -321,7 +389,10 @@ class _NavigationPageState extends State<NavigationPage> {
         },
       ),
       children: [
-        if (widget.mapStyle != null) widget.mapStyle!.layer(),
+        // [context] jest z wnętrza motywu jazdy, więc kafle gasną razem
+        // z resztą ekranu o zmierzchu — niezależnie od motywu systemu.
+        if (widget.mapStyle != null)
+          widget.mapStyle!.layer(Theme.of(context).brightness),
         PolylineLayer(
           polylines: [
             // Przejechane: przygaszone, ale nadal widoczne — po zawróceniu
@@ -329,16 +400,17 @@ class _NavigationPageState extends State<NavigationPage> {
             Polyline(
               points: behind,
               strokeWidth: 7,
-              color: scheme.onSurface.withValues(alpha: 0.25),
+              color: context.tokens.routeBehind,
             ),
             // Obwódka pod trasą: na jasnych kaflach sama kreska gubi się
             // przy każdym skrzyżowaniu.
             Polyline(
               points: ahead,
               strokeWidth: 11,
-              color: scheme.onSurface.withValues(alpha: 0.35),
+              color: context.tokens.routeCasing,
             ),
-            Polyline(points: ahead, strokeWidth: 7, color: scheme.primary),
+            Polyline(
+                points: ahead, strokeWidth: 7, color: context.tokens.routeLine),
           ],
         ),
         MarkerLayer(markers: [
@@ -348,7 +420,7 @@ class _NavigationPageState extends State<NavigationPage> {
                   onRoute.hazard.position.lat, onRoute.hazard.position.lon),
               width: 28,
               height: 28,
-              child: _HazardDot(kind: onRoute.hazard.kind),
+              child: HazardMarker(kind: onRoute.hazard.kind, size: 28),
             ),
           Marker(
             point: fm.LatLng(route.points.last.lat, route.points.last.lon),
@@ -356,6 +428,21 @@ class _NavigationPageState extends State<NavigationPage> {
             height: 36,
             child: const _FinishPin(),
           ),
+          // Koledzy pod moją strzałką: w izometrii własna pozycja musi
+          // zostać najlepiej widoczną rzeczą na ekranie.
+          for (final rider
+              in widget.group?.state?.riders ?? const <core.GroupRider>[])
+            Marker(
+              point: fm.LatLng(rider.position.lat, rider.position.lon),
+              width: 44,
+              height: 44,
+              child: RiderMarker(
+                riderId: rider.riderId,
+                label: rider.name,
+                headingDeg: rider.headingDeg,
+                stale: rider.stale,
+              ),
+            ),
           if (state != null)
             Marker(
               point: fm.LatLng(state.snapped.lat, state.snapped.lon),
@@ -374,79 +461,113 @@ class _NavigationPageState extends State<NavigationPage> {
   Widget build(BuildContext context) {
     final state = controller.state;
     final route = controller.route;
-    return Scaffold(
-      body: SafeArea(
-        child: Column(
-          children: [
-            _ManeuverBanner(state: state, rerouting: controller.rerouting),
-            _RouteProgress(state: state, route: route),
-            _NextManeuverStrip(state: state, route: route),
-            _HazardStrip(state: state),
-            Expanded(
-              child: Stack(
-                children: [
-                  Positioned.fill(child: _mapViewport(state, route)),
-                  Positioned(
-                    left: 12,
-                    top: 12,
-                    child: Column(
-                      children: [
-                        _MapButton(
-                          icon: Icons.add,
-                          tooltip: 'Przybliż',
-                          onPressed: () => _zoom(1),
-                        ),
-                        const SizedBox(height: 10),
-                        _MapButton(
-                          icon: Icons.remove,
-                          tooltip: 'Oddal',
-                          onPressed: () => _zoom(-1),
-                        ),
-                        const SizedBox(height: 10),
-                        // Wyciszenie przy zoomie, a nie w dolnym pasku:
-                        // to jest rzecz, po którą sięga się w ruchu.
-                        _MapButton(
-                          icon: controller.muted
-                              ? Icons.volume_off
-                              : Icons.volume_up,
-                          tooltip: controller.muted ? 'Włącz głos' : 'Wycisz',
-                          onPressed: controller.toggleMute,
-                        ),
-                      ],
-                    ),
-                  ),
-                  Positioned(
-                    right: 12,
-                    top: 12,
-                    child: _ViewModeButton(mode: _mode, onTap: _cycleMode),
-                  ),
-                  if (widget.attribution != null)
-                    Positioned(
-                      left: 0,
-                      bottom: 0,
-                      child: _AttributionBadge(text: widget.attribution!),
-                    ),
-                  if (controller.error != null)
-                    _ErrorOverlay(message: controller.error!),
-                  if (!_following)
-                    Positioned(
-                      right: 16,
-                      bottom: 16,
-                      child: FloatingActionButton.extended(
-                        onPressed: _recenter,
-                        icon: const Icon(Icons.my_location),
-                        label: const Text('Wróć do mnie'),
+
+    // Mapa idzie przez CAŁY ekran, a dane pływają nad nią. Wcześniej cztery
+    // pasy (manewr, postęp, „potem”, ostrzeżenie) stały w kolumnie nad mapą
+    // i przy komplecie zostawiały jej niecałe pół wysokości — w izometrii
+    // znaczyło to „widzisz drogę na sto metrów przed sobą”.
+    return Theme(
+      data: motoDrivingTheme(widget.palette, _jasnosc),
+      child: Builder(
+        builder: (context) => Scaffold(
+          body: Stack(
+            children: [
+              Positioned.fill(child: _mapViewport(context, state, route)),
+
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: SafeArea(
+                  bottom: false,
+                  child: Column(
+                    children: [
+                      _KartaManewru(
+                        state: state,
+                        route: route,
+                        rerouting: controller.rerouting,
                       ),
-                    ),
-                ],
+                      _RouteProgress(state: state, route: route),
+                      _HazardStrip(state: state),
+                      if (widget.group != null)
+                        _GroupStrip(group: widget.group!),
+                    ],
+                  ),
+                ),
               ),
-            ),
-            _BottomBar(
-              state: state,
-              position: controller.lastPosition,
-              controller: controller,
-            ),
-          ],
+
+              Positioned(
+                left: MotoSpace.md,
+                top: MediaQuery.paddingOf(context).top + 170,
+                child: Column(
+                  children: [
+                    MapButton(
+                      icon: Icons.add,
+                      tooltip: 'Przybliż',
+                      onPressed: () => _zoom(1),
+                    ),
+                    const SizedBox(height: MotoSpace.sm),
+                    MapButton(
+                      icon: Icons.remove,
+                      tooltip: 'Oddal',
+                      onPressed: () => _zoom(-1),
+                    ),
+                    const SizedBox(height: MotoSpace.sm),
+                    // Wyciszenie przy zoomie, a nie w pasku dolnym: to jest
+                    // rzecz, po którą sięga się w ruchu.
+                    MapButton(
+                      icon: controller.muted ? Icons.volume_off : Icons.volume_up,
+                      tooltip: controller.muted ? 'Włącz głos' : 'Wycisz',
+                      selected: controller.muted,
+                      onPressed: controller.toggleMute,
+                    ),
+                  ],
+                ),
+              ),
+
+              Positioned(
+                right: MotoSpace.md,
+                top: MediaQuery.paddingOf(context).top + 170,
+                child: _ViewModeButton(mode: _mode, onTap: _cycleMode),
+              ),
+
+              if (controller.error != null)
+                _ErrorOverlay(message: controller.error!),
+
+              // Przycisk powrotu **istnieje tylko wtedy**, gdy mapa uciekła
+              // spod kierowcy — wjeżdża skalą, bo nagłe pojawienie się
+              // elementu w kącie oka czyta się jak zdarzenie na drodze.
+              if (!_following)
+                Positioned(
+                  right: MotoSpace.lg,
+                  bottom: 112,
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(begin: 0, end: 1),
+                    duration: MotoMotion.normal,
+                    curve: Curves.easeOutBack,
+                    builder: (context, t, child) =>
+                        Transform.scale(scale: t, child: child),
+                    child: FloatingActionButton.extended(
+                      onPressed: _recenter,
+                      icon: const Icon(Icons.my_location),
+                      label: const Text('Wróć do mnie'),
+                    ),
+                  ),
+                ),
+
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: _BottomBar(
+                  state: state,
+                  position: controller.lastPosition,
+                  controller: controller,
+                  attribution: widget.attribution,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -496,21 +617,46 @@ class _PositionArrow extends StatelessWidget {
   }
 }
 
-/// Górny pas: co robić i za ile. Jedyna rzecz, na którą wolno zerknąć
-/// w ruchu.
-class _ManeuverBanner extends StatelessWidget {
-  const _ManeuverBanner({required this.state, required this.rerouting});
+/// Karta manewru: co robić, za ile i co zaraz potem.
+///
+/// Jedyna rzecz, na którą wolno zerknąć w ruchu — więc jest jedna, a nie dwa
+/// osobne pasy. „Potem” zeszło do drugiej linii tej samej karty: wcześniej
+/// był to pełnowymiarowy pas przez cały ekran za jedną liczbę.
+///
+/// Karta pływa nad mapą i zmienia się przejściem, a nie skokiem: podmiana
+/// treści w kącie oka czyta się jak zdarzenie na drodze.
+class _KartaManewru extends StatelessWidget {
+  const _KartaManewru({
+    required this.state,
+    required this.route,
+    required this.rerouting,
+  });
 
   final core.NavigationState? state;
+  final core.Route route;
   final bool rerouting;
+
+  /// Manewr po tym, który jest na karcie.
+  ///
+  /// `NavigationState` niesie tylko najbliższy manewr, ale instrukcje mają
+  /// `pointIndex`, więc kolejny wyszukuje się w trasie bez ruszania rdzenia.
+  core.Instruction? get _potem {
+    final current = state?.nextManeuver;
+    if (current == null) return null;
+    final list = route.instructions;
+    for (var i = 0; i < list.length - 1; i++) {
+      if (list[i].pointIndex == current.pointIndex) return list[i + 1];
+    }
+    return null;
+  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final maneuver = state?.nextManeuver;
     final arrived = state?.arrived ?? false;
-    // Zjazd z trasy i przeliczanie to stany awaryjne - maja krzyczec
-    // kolorem, a nie tylko podmienic zdanie w tym samym pasie.
+    // Zjazd z trasy i przeliczanie to stany awaryjne — mają krzyczeć kolorem,
+    // a nie tylko podmienić zdanie w tym samym miejscu.
     final alarm = rerouting || (state?.offRoute ?? false);
 
     final String headline;
@@ -536,100 +682,105 @@ class _ManeuverBanner extends StatelessWidget {
     final foreground =
         alarm ? scheme.onErrorContainer : scheme.onPrimaryContainer;
     final distance = state?.distanceToManeuverM;
+    final next = _potem;
+    final toCurrent = state?.distanceToManeuverM;
 
-    return Container(
-      width: double.infinity,
-      color: background,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      child: Row(
-        children: [
-          Icon(icon, size: 64, color: foreground),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+          MotoSpace.sm, MotoSpace.sm, MotoSpace.sm, 0),
+      child: AnimatedContainer(
+        duration: MotoMotion.normal,
+        curve: MotoMotion.curve,
+        decoration: BoxDecoration(
+          color: background,
+          borderRadius: MotoRadius.lg,
+          boxShadow: [
+            BoxShadow(
+              blurRadius: 12,
+              offset: const Offset(0, 4),
+              color: context.tokens.markerShadow.withValues(alpha: 0.3),
+            ),
+          ],
+        ),
+        padding: const EdgeInsets.symmetric(
+            horizontal: MotoSpace.lg, vertical: MotoSpace.md),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
               children: [
-                if (distance != null && !arrived && !alarm)
-                  Text(
-                    _text.distance(distance),
-                    style: Theme.of(context).textTheme.displaySmall?.copyWith(
-                          color: foreground,
-                          fontWeight: FontWeight.bold,
-                          height: 1.1,
+                AnimatedSwitcher(
+                  duration: MotoMotion.normal,
+                  child: Icon(icon,
+                      key: ValueKey(icon), size: 68, color: foreground),
+                ),
+                const SizedBox(width: MotoSpace.lg),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (distance != null && !arrived && !alarm)
+                        Text(
+                          _text.distance(distance),
+                          style: Theme.of(context)
+                              .textTheme
+                              .displaySmall
+                              ?.copyWith(color: foreground),
                         ),
-                  ),
-                Text(
-                  headline,
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                        color: foreground,
+                      AnimatedSwitcher(
+                        duration: MotoMotion.normal,
+                        child: Text(
+                          headline,
+                          key: ValueKey(headline),
+                          style: Theme.of(context)
+                              .textTheme
+                              .headlineSmall
+                              ?.copyWith(color: foreground),
+                        ),
                       ),
+                    ],
+                  ),
                 ),
               ],
             ),
-          ),
-        ],
-      ),
-    );
-  }
-}
 
-/// Wąski pas „potem". Wie się, czy po skręcie od razu następny, czy
-/// jest dziesięć kilometrów spokoju — bez zerkania na mapę.
-class _NextManeuverStrip extends StatelessWidget {
-  const _NextManeuverStrip({required this.state, required this.route});
-
-  final core.NavigationState? state;
-  final core.Route route;
-
-  /// Manewr po tym, który jest w pasie górnym.
-  ///
-  /// `NavigationState` niesie tylko najbliższy manewr, ale instrukcje mają
-  /// `pointIndex`, więc kolejny wyszukuje się w trasie bez ruszania rdzenia.
-  core.Instruction? get _following {
-    final current = state?.nextManeuver;
-    if (current == null) return null;
-    final list = route.instructions;
-    for (var i = 0; i < list.length - 1; i++) {
-      if (list[i].pointIndex == current.pointIndex) return list[i + 1];
-    }
-    return null;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final next = _following;
-    final toCurrent = state?.distanceToManeuverM;
-    final current = state?.nextManeuver;
-    if (next == null ||
-        toCurrent == null ||
-        current == null ||
-        (state?.arrived ?? false)) {
-      return const SizedBox.shrink();
-    }
-    // GraphHopper daje w `distance` odcinek OD tej instrukcji DO nastepnej,
-    // wiec do kolejnego manewru jest tyle, co do biezacego, plus ten odcinek.
-    final toNext = toCurrent + current.distanceM;
-    final scheme = Theme.of(context).colorScheme;
-
-    return Container(
-      width: double.infinity,
-      color: scheme.surfaceContainerHighest,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Row(
-        children: [
-          Text('potem', style: Theme.of(context).textTheme.labelLarge),
-          const SizedBox(width: 12),
-          Icon(_maneuverIcon(next.sign), size: 28),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              'za ${_text.distance(toNext)}',
-              style: Theme.of(context).textTheme.titleMedium,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
+            // „Potem” tylko wtedy, gdy jest czym: przy pustej wartości
+            // druga linia zabierałaby wysokość za nic.
+            if (next != null && toCurrent != null && !arrived && !alarm) ...[
+              const SizedBox(height: MotoSpace.sm),
+              Divider(height: 1, color: foreground.withValues(alpha: 0.2)),
+              const SizedBox(height: MotoSpace.sm),
+              Row(
+                children: [
+                  Text(
+                    'potem',
+                    style: Theme.of(context)
+                        .textTheme
+                        .labelLarge
+                        ?.copyWith(color: foreground),
+                  ),
+                  const SizedBox(width: MotoSpace.md),
+                  Icon(_maneuverIcon(next.sign), size: 28, color: foreground),
+                  const SizedBox(width: MotoSpace.sm),
+                  Expanded(
+                    child: Text(
+                      // GraphHopper daje w `distance` odcinek OD tej instrukcji
+                      // DO nastepnej, wiec do kolejnego manewru jest tyle, co
+                      // do biezacego, plus ten odcinek.
+                      'za ${_text.distance(toCurrent + state!.nextManeuver!.distanceM)}',
+                      style: Theme.of(context)
+                          .textTheme
+                          .titleMedium
+                          ?.copyWith(color: foreground),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
@@ -682,11 +833,17 @@ class _BottomBar extends StatelessWidget {
     required this.state,
     required this.position,
     required this.controller,
+    this.attribution,
   });
 
   final core.NavigationState? state;
   final DevicePosition? position;
   final NavigationController controller;
+
+  /// Atrybucja OSM jest wymogiem ODbL — musi być widoczna zawsze, gdy widać
+  /// mapę, także w trakcie jazdy. Siedzi w pasku, a nie jako plakietka na
+  /// mapie: plakietka przy dolnej krawędzi chowała się pod tym paskiem.
+  final String? attribution;
 
   /// Godzina przyjazdu. „12:47" nie wymaga liczenia, „62 min" wymaga.
   String _eta(int remainingS) {
@@ -708,29 +865,50 @@ class _BottomBar extends StatelessWidget {
         ? null
         : (position!.speedMps! * 3.6).round();
 
-    return Material(
-      elevation: 8,
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        borderRadius: MotoRadius.sheet,
+        boxShadow: [
+          BoxShadow(
+            blurRadius: 16,
+            offset: const Offset(0, -2),
+            color: context.tokens.markerShadow.withValues(alpha: 0.18),
+          ),
+        ],
+      ),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
+        padding: EdgeInsets.fromLTRB(MotoSpace.lg, MotoSpace.md, MotoSpace.sm,
+            MotoSpace.sm + MediaQuery.paddingOf(context).bottom),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            // Trzy równe kolumny, a nie `spaceBetween` po naturalnych
+            // szerokościach: przy „12:45", „128.4 km" i „2 h 15 min" naraz
+            // trójka nie mieściła się na 375 pt i pasek się rozjeżdżał.
+            // Równy podział trzyma też cyfry w tych samych miejscach,
+            // zamiast przesuwać je przy każdej zmianie liczby.
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                _Stat(
-                  value: s == null ? '—' : _eta(s.remainingS),
-                  label: 'przyjazd',
+                Expanded(
+                  child: StatBlock(
+                    value: s == null ? '—' : _eta(s.remainingS),
+                    label: 'przyjazd',
+                  ),
                 ),
-                _Stat(
-                  value: s == null
-                      ? '—'
-                      : '${(s.remainingM / 1000).toStringAsFixed(1)} km',
-                  label: 'zostało',
+                Expanded(
+                  child: StatBlock(
+                    value: s == null
+                        ? '—'
+                        : '${(s.remainingM / 1000).toStringAsFixed(1)} km',
+                    label: 'zostało',
+                  ),
                 ),
-                _Stat(
-                  value: s == null ? '—' : _duration(s.remainingS),
-                  label: 'czas',
+                Expanded(
+                  child: StatBlock(
+                    value: s == null ? '—' : _duration(s.remainingS),
+                    label: 'czas',
+                  ),
                 ),
               ],
             ),
@@ -738,38 +916,50 @@ class _BottomBar extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  speedKmh == null ? '— km/h' : '$speedKmh km/h',
-                  style: Theme.of(context)
-                      .textTheme
-                      .headlineSmall
-                      ?.copyWith(fontWeight: FontWeight.bold),
+                // Prędkość większa niż reszta: to jedyna liczba, którą
+                // czyta się bez podpisu.
+                //
+                // `Flexible` + `scaleDown`, bo przy podkręconej czcionce
+                // systemowej sama prędkość wypychała przycisk końca trasy
+                // poza ekran. Ustępuje więc prędkość — zmniejszona nadal
+                // jest największą liczbą w pasku, a przycisk musi zostać
+                // w całości, bo się w niego celuje w rękawicy.
+                Flexible(
+                  child: AnimatedSwitcher(
+                    duration: MotoMotion.fast,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        speedKmh == null ? '— km/h' : '$speedKmh km/h',
+                        key: ValueKey(speedKmh),
+                        maxLines: 1,
+                        style: Theme.of(context)
+                            .textTheme
+                            .headlineMedium
+                            ?.copyWith(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
                 ),
                 const _EndButton(),
               ],
             ),
+            if (attribution != null)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  attribution!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: Theme.of(context).colorScheme.outline,
+                      ),
+                ),
+              ),
           ],
         ),
       ),
-    );
-  }
-}
-
-class _Stat extends StatelessWidget {
-  const _Stat({required this.value, required this.label});
-
-  final String value;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(value, style: Theme.of(context).textTheme.headlineSmall),
-        Text(label, style: Theme.of(context).textTheme.labelSmall),
-      ],
     );
   }
 }
@@ -797,60 +987,6 @@ class _EndButton extends StatelessWidget {
         },
         icon: const Icon(Icons.close),
         label: const Text('Koniec'),
-      ),
-    );
-  }
-}
-
-/// Atrybucja OSM jest wymogiem ODbL — musi byc widoczna na mapie zawsze,
-/// takze w trakcie jazdy.
-class _AttributionBadge extends StatelessWidget {
-  const _AttributionBadge({required this.text});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.all(4),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.8),
-            borderRadius: BorderRadius.circular(4),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            child: Text(text, style: Theme.of(context).textTheme.labelSmall),
-          ),
-        ),
-      );
-}
-
-/// Okrągły przycisk mapy. Cel większy niż domyślny, bo celuje w niego
-/// palec w rękawicy, przy 90 km/h.
-class _MapButton extends StatelessWidget {
-  const _MapButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onPressed,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      elevation: 3,
-      shape: const CircleBorder(),
-      color: scheme.surface.withValues(alpha: 0.9),
-      child: IconButton(
-        onPressed: onPressed,
-        icon: Icon(icon),
-        tooltip: tooltip,
-        iconSize: 26,
-        constraints: const BoxConstraints(minWidth: 52, minHeight: 52),
       ),
     );
   }
@@ -940,13 +1076,66 @@ class _FinishPin extends StatelessWidget {
         color: scheme.surface,
         shape: BoxShape.circle,
         border: Border.all(color: scheme.primary, width: 3),
-        boxShadow: const [BoxShadow(blurRadius: 4, color: Colors.black38)],
+        boxShadow: [BoxShadow(blurRadius: 4, color: context.tokens.markerShadow)],
       ),
       child: Icon(Icons.sports_score, size: 18, color: scheme.primary),
     );
   }
 }
 
+
+/// Co się dzieje w grupie, w pasie pod ostrzeżeniami.
+///
+/// Pas, a nie SnackBar: SnackBar zakrywa dolny pasek z prędkością i dystansem,
+/// a zamknięcie go w rękawicy jest niewykonalne. I nie baner na stałe — to
+/// jest zdarzenie („Kuba odpadł od grupy"), a nie właściwość trasy, więc po
+/// [_widoczneS] samo znika. Trwałe podsumowanie stoi na ekranie Grupy.
+class _GroupStrip extends StatelessWidget {
+  const _GroupStrip({required this.group});
+
+  final GroupController group;
+
+  static const _widoczneS = 20;
+
+  @override
+  Widget build(BuildContext context) {
+    final alerts = group.recentAlerts;
+    if (alerts.isEmpty) return const SizedBox.shrink();
+    final swiezy = alerts.first;
+    if (DateTime.now().difference(swiezy.at).inSeconds > _widoczneS) {
+      return const SizedBox.shrink();
+    }
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      color: scheme.secondaryContainer,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(
+        children: [
+          Icon(
+            switch (swiezy.alert.kind) {
+              core.GroupAlertKind.dropped => Icons.person_off_outlined,
+              core.GroupAlertKind.stopped => Icons.pause_circle_outline,
+              core.GroupAlertKind.silent => Icons.signal_cellular_off,
+            },
+            size: 28,
+            color: scheme.onSecondaryContainer,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              swiezy.alert.message,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    color: scheme.onSecondaryContainer,
+                  ),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 /// Ostrzeżenie w pasie pod manewrami.
 ///
@@ -1001,7 +1190,7 @@ class _HazardStrip extends StatelessWidget {
           ),
           if (hazard.maxspeedKmh != null) ...[
             const SizedBox(width: 12),
-            _SpeedLimitBadge(kmh: hazard.maxspeedKmh!),
+            SpeedLimitSign(kmh: hazard.maxspeedKmh!),
           ],
         ],
       ),
@@ -1009,50 +1198,4 @@ class _HazardStrip extends StatelessWidget {
   }
 }
 
-/// Tarcza ograniczenia. Rysowana, a nie pisana — czerwone kółko czyta się
-/// bez czytania.
-class _SpeedLimitBadge extends StatelessWidget {
-  const _SpeedLimitBadge({required this.kmh});
 
-  final int kmh;
-
-  @override
-  Widget build(BuildContext context) => Container(
-        width: 40,
-        height: 40,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: Colors.white,
-          shape: BoxShape.circle,
-          border: Border.all(color: const Color(0xFFD32F2F), width: 4),
-        ),
-        child: Text(
-          '$kmh',
-          style: const TextStyle(
-            color: Colors.black,
-            fontWeight: FontWeight.bold,
-            fontSize: 16,
-          ),
-        ),
-      );
-}
-
-class _HazardDot extends StatelessWidget {
-  const _HazardDot({required this.kind});
-
-  final core.HazardKind kind;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: scheme.surface,
-        shape: BoxShape.circle,
-        border: Border.all(color: scheme.tertiary, width: 2),
-        boxShadow: const [BoxShadow(blurRadius: 3, color: Colors.black26)],
-      ),
-      child: Icon(hazardIcon(kind), size: 15, color: scheme.tertiary),
-    );
-  }
-}
