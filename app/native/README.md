@@ -12,6 +12,12 @@ ze da sie go zbudowac z zrodel i bez sieci.
 git submodule update --init --recursive
 ```
 
+**To wazy okolo 1,8 GB**, z czego wiekszosc to modularny Boost (161 repozytoriow).
+Taka jest cena zdania "buduje sie ze zrodel, bez sieci" - i dlatego jest to krok
+osobny, a nie czesc zwyklego klonowania. Poza submodulami build potrzebuje na
+maszynie tylko `cmake`, `ninja` i `pkg-config` (tego ostatniego wymaga sama
+Valhalla, choc przy naszym zestawie opcji nie ma juz czego szukac).
+
 Bez tego kroku aplikacja buduje sie tak jak wczesniej, tylko bez silnika:
 `build.gradle.kts` sprawdza obecnosc submodulu, a UI mowi wprost, ze ta
 wersja aplikacji nie ma silnika routingu. Brak natywki nie jest awaria -
@@ -29,7 +35,9 @@ awarii, bo cichy i wygladajacy jak brak drogi w OSM.
 ## Protobuf jest dwustopniowy
 
 To jedyny nieoczywisty fragment budowania i zarazem ten, ktory wywala build,
-jesli sie go przemilczy. Potrzebne sa **dwie** postacie protobufa:
+jesli sie go przemilczy. Robi to za nas `CMakeLists.txt` - Gradle wola go bez
+zadnych flag - ale warto wiedziec, co sie tam dzieje. Potrzebne sa **dwie**
+postacie protobufa:
 
 - `protoc` dla **hosta** - generuje `.pb.cc` z `proto/descriptors/*.proto`,
 - `libprotobuf-lite` dla **ABI telefonu** - do linkowania.
@@ -41,6 +49,25 @@ nazwe binarke hosta z `-DProtobuf_PROTOC_EXECUTABLE`.
 
 Deskryptory Valhalli maja `optimize_for = LITE_RUNTIME`, wiec wystarcza
 `libprotobuf-lite`.
+
+Oba builda ida w czasie **konfiguracji**, a nie przez `ExternalProject`, bo
+Valhalla wola `find_package(Protobuf REQUIRED)` juz przy konfiguracji -
+gotowa instalacja musi wiec istniec wczesniej. Drugi przebieg jest darmowy.
+
+## Boost jest modularny
+
+Superprojekt `boostorg/boost` trzyma naglowki w `libs/<lib>/include`, a nie
+w jednym drzewie `boost/` - to drzewo powstaje dopiero po `b2 headers`.
+Zamiast budowac `b2` tylko po to, zeby przestawil symlinki,
+`cmake/FindBoost.cmake` sklada liste katalogow i oddaje ja jako
+`Boost::boost`. Valhalla linkuje wylacznie ten target i uzywa samych
+naglowkow, wiec to wystarcza.
+
+Jedna pulapka warta zapamietania: submodulow Boosta **nie wolno** inicjowac
+plytko (`--depth 1`) ani przez `depinst.py`. Jedno i drugie wyciaga czubki
+galezi zamiast SHA przypietych przez superprojekt i skonczy sie mieszanka
+wersji, ktora kompiluje sie do pierwszego dziwnego bledu. Poprawnie jest
+zwyczajnie: `git submodule update --init --recursive`.
 
 ## Co jest wylaczone i dlaczego
 
@@ -62,27 +89,40 @@ NDK=$ANDROID_HOME/ndk/27.0.12077973
 cmake -S app/native/valhalla_ffi -B build-arm64 -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 \
-  -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_FIND_ROOT_PATH=<protobuf-dla-androida> \
-  -DProtobuf_PROTOC_EXECUTABLE=<protoc-hosta> \
-  -DBoost_INCLUDE_DIR=<naglowki-boosta>
-cmake --build build-arm64 --target valhalla_ffi -j 8
+  -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release
+cmake --build build-arm64 --target valhalla_ffi --parallel
 ```
 
-Zmierzone na M-serii, osiem rdzeni, build od zera: **9 min 24 s**,
-`.so` **100 MB przed strippingiem, 7,0 MB po**. Publiczne pozostaja dokladnie
-cztery symbole (`llvm-nm -D --defined-only`).
+Zadnych flag od zaleznosci: protobuf i Boost ida z submodulow, a protoc dla
+hosta buduje sie sam przy pierwszej konfiguracji. Dokladnie ta sama komenda
+wychodzi z Gradle'a.
+
+Zmierzone na M-serii, osiem rdzeni, build od zera (razem z protobufem dla hosta
+i dla urzadzenia): **1 min 33 s**, `.so` **7,7 MB po strippingu**. Publiczne
+pozostaja dokladnie cztery symbole (`llvm-nm -D --defined-only`) - pilnuje tego
+job "Warstwa natywna" w CI, razem z progiem rozmiaru 20 MB.
+
+## Recznie, na iOS
+
+`./build_ios.sh` sklada `valhalla_ffi.xcframework` (arm64 na urzadzenie,
+arm64/x86_64 na symulator) i kladzie go w `app/ios/`, skad bierze go
+warunkowy wpis w `Podfile`. Biblioteka jest **statyczna**, wiec skrypt
+skleja libtoolem wszystkie `.a` w jedno archiwum - inaczej konsument
+dostalby sama skorupe bez Valhalli w srodku.
+
+Podspec ma `-Wl,-u,_valhalla_ffi_create` (i trzy pozostale), bo przy
+linkowaniu statycznym Dart siega po `DynamicLibrary.process()`, a linker
+Apple wycina symbole, ktorych nikt nie wola z kodu natywnego. Bez tego
+wszystko sie kompiluje, a "symbol not found" wychodzi dopiero na telefonie.
 
 ## Czego tu jeszcze nie ma
 
-- **Boost i protobuf nie sa jeszcze submodulami.** Spike uzyl naglowkow
-  Boosta z systemu i protobufa 3.21.12 zbudowanego obok. Do domkniecia
-  historii "buduje sie bez sieci" obie zaleznosci musza wejsc tak samo, jak
-  weszla Valhalla.
-- **iOS** - `build_ios.sh` i `valhalla_ffi.xcframework`. Przy linkowaniu
-  statycznym linker Apple wycina nieuzywane symbole, wiec podspec bedzie
-  musial miec `-Wl,-u,_valhalla_ffi_create` (i trzy pozostale). Bez tego
-  wszystko sie kompiluje, a "symbol not found" wychodzi dopiero na telefonie.
+- **iOS nie byl budowany.** `build_ios.sh` i podspec sa napisane, ale nikt
+  ich nie uruchomil - `xcframework` nie powstal ani razu.
 - **Uruchomienie na fizycznym urzadzeniu.** Skorupa liczy trase z kafli
-  Andory przez `tile_extract` (sprawdzone na hoscie), ale `dlopen` i czas
-  startu aktora na 200 MB tarze weryfikuje dopiero telefon.
+  Andory przez `tile_extract` (sprawdzone na hoscie), ale `dlopen`, czas
+  startu aktora na tarze wielkosci wojewodztwa i zuzycie pamieci przy petli
+  z osmioma kandydatami weryfikuje dopiero telefon.
+- **Tylko arm64-v8a.** 32-bitowa przestrzen adresowa konczy sie szybciej niz
+  kafle routingu czytane przez mmap, wiec `armeabi-v7a` swiadomie odpada -
+  telefon bez arm64 dostaje aplikacje bez silnika offline, nie awarie.
