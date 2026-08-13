@@ -1,0 +1,4 @@
+[submodule "app/native/third_party/valhalla"]
+	path = app/native/third_party/valhalla
+	url = https://github.com/valhalla/valhalla.git
+	shallow = true

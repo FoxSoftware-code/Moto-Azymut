@@ -1,0 +1,12 @@
+# Jedna wersja Valhalli dla calego projektu: submodul app/native/third_party/valhalla,
+# obraz w scripts/build-data.sh i asset app/assets/valhalla/config.json.
+#
+# Format kafli zmienia sie miedzy wersjami minor, a rozjazd nie objawia sie
+# bledem: silnik wstaje i "nie zna zadnej drogi". Dlatego wersja jest w pliku,
+# a nie w trzech miejscach osobno - CI porownuje ja z tagiem obrazu.
+#
+# 3.8.3: najnowszy stabilny tag, ktory ma valhalla_build_extract (tile_extract),
+# buduje sie bez FetchContent (F-Droid buduje bez sieci) i pozwala wylaczyc
+# ENABLE_DATA_TOOLS, co odcina luajit, GEOS, spatialite i sqlite.
+TAG=3.8.3
+SHA=a60c7cbfc83e073f50887cd27e0109d02e6b64e5
