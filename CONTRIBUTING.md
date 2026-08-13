@@ -10,7 +10,8 @@ w Bieszczadach, w Kaszubach potrafi wozić po polnych drogach.
 |---|---|
 | Kalibracja profili | Przejechać trasę z profilu, opisać co poszło nie tak (patrz niżej) |
 | Tłumaczenia | Na razie tylko PL. Po fazie 1 dochodzą pliki ARB |
-| Testy na iOS | Od fazy 5, ale zgłoszenia chętnych zbieramy już |
+| Testy na iOS | Kod jest, buduje się w CI, ale **nikt nie przejechał na tym trasy**. Potrzebne: otwarcie linku `motorouter://` z Wiadomości, skaner QR w słońcu, pozycja przy zgaszonym ekranie |
+| Testy jazdy w grupie | Dwa telefony naraz: kolejność kolumny, alert „odpadł" po oddaleniu, powrót po tunelu, zużycie baterii na 200 km |
 | Regiony poza PL | Sprawdzić, czy `build-data.sh REGION=europe/czech-republic` przechodzi |
 
 ## Zgłaszanie problemu z trasą

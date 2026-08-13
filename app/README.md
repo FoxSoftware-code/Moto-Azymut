@@ -1,10 +1,10 @@
 # Aplikacja (Flutter)
 
 Licencja: **GPL-3.0** (patrz `LICENSE` w korzeniu repo).
-Stan: faza 4 zamknięta, faza 3 na ostatniej prostej — planer, nawigacja,
-regiony offline, pętle, planowanie zdaniem, podawanie tras linkiem oraz
-korytarze i cała warstwa Dart routingu bez zasięgu. Brakuje biblioteki
-natywnej silnika.
+Stan: faza 5 zamknięta, faza 3 na ostatniej prostej — planer, nawigacja,
+regiony offline, pętle, planowanie zdaniem, podawanie tras linkiem, jazda
+w grupie oraz korytarze i cała warstwa Dart routingu bez zasięgu. Brakuje
+biblioteki natywnej silnika.
 
 ## Podział na warstwy
 
@@ -14,6 +14,7 @@ app/lib/src/data/       HTTP, ustawienia, /instance.json, assety profili
 app/lib/src/map/        styl mapy i warstwa kafli PMTiles
 app/lib/src/planner/    stan planera, ekran mapy, eksport GPX i linkiem
 app/lib/src/navigation/ pozycja, TTS, ekran jazdy
+app/lib/src/group/      MQTT, sesja grupy, ekran grupy, skaner zaproszeń
 app/lib/src/settings/   podłączanie instancji, regiony offline, warstwa AI
 ```
 
@@ -58,9 +59,13 @@ CI porównuje oba katalogi i nie przepuści rozjazdu.
 | Sieć | `package:http` za interfejsem `HttpTransport` | rdzeń zostaje przenośny |
 | Lokalizacja | własny `EventChannel` do `LocationManager` | `geolocator` ciągnie `play-services-location` — zamknięta zależność, koniec z F-Droidem |
 | Mowa | `flutter_tts` (silnik systemowy) | działa offline, bez konta i bez chmury |
+| Grupa | `mqtt_client` po WebSockecie | czysty Dart (MIT), zero zależności natywnych; jeden adres instancji zamiast osobnego portu brokera |
+| Kod QR | `qr_flutter` (rysowanie), `camera` + `zxing2` (skanowanie) | wszystko poza samym podglądem to czysty Dart; `mobile_scanner` ciągnie Google MLKit — blob, koniec z F-Droidem |
+| Pozycja w tle | własna usługa pierwszoplanowa (Kotlin) + `UIBackgroundModes` (Swift) | bez tego kolega ze schowanym telefonem znika grupie z mapy po 90 s; usługa startuje z pierwszego planu, więc `ACCESS_BACKGROUND_LOCATION` jest zbędne |
 
-Czego tu nie ma i nie będzie: Google Play Services, Mapbox SDK, Firebase.
-Patrz `ARCHITECTURE.md` → „Gotowość na F-Droid”.
+Czego tu nie ma i nie będzie: Google Play Services, Mapbox SDK, Firebase,
+MLKit. Pilnuje tego CI (job „Licencje"), a nie pamięć recenzenta — patrz
+`ARCHITECTURE.md` → „Gotowość na F-Droid”.
 
 ## Styl mapy
 
@@ -69,6 +74,18 @@ OpenMapTiles, który produkuje Planetiler. Celowo ubogi: na motocyklu liczy
 się czytelność drogi, nie budynki i POI. Test przepuszcza go przez ten sam
 `ThemeReader`, którego używa aplikacja, więc literówka w stylu jest błędem
 CI, a nie niespodzianką na trasie.
+
+Wariant nocny to **osobny plik**, `assets/style/moto-basic-dark.json`: te same
+warstwy, filtry i zakresy zoomu, inna wyłącznie paleta. Przyciemnianie kafli
+filtrem gasi razem z tłem także drogi i etykiety, czyli dokładnie to, po co się
+na mapę patrzy. Oba warianty wczytują się razem (`MapStyle.theme` /
+`MapStyle.darkTheme`) i dzielą jedno źródło PMTiles, więc przełączenie jasności
+nie pobiera niczego z sieci ani z dysku. Wyboru dokonuje się w dwóch miejscach
+i z dwóch różnych powodów: planer bierze jasność z motywu aplikacji, a ekran
+jazdy z pory doby (`SolarClock`) — telefon w uchwycie ma świecić w słońcu i
+zgasnąć po zmierzchu niezależnie od ustawienia systemu. Test pilnuje, że oba
+pliki mają identyczny zbiór warstw: droga dodana tylko do jasnego wariantu
+znika po zmroku i nikt tego nie zauważy przed pierwszą nocną trasą.
 
 ## Co jeszcze nie działa
 
@@ -87,14 +104,33 @@ CI, a nie niespodzianką na trasie.
   - podpięcie w `main.dart`: pole `_offlineRouting` czeka gotowe (dziś `null`,
     więc kompozyt widzi sam `remote` i zachowuje się jak wcześniej).
 - nawigacja nie była jeszcze uruchomiona **na fizycznym urządzeniu**;
-  logika ma testy, kanały w Kotlinie (lokalizacja, linki) nie
-- **jazda w grupie i iOS** — faza 5
+  logika ma testy, kanały w Kotlinie i Swifcie (lokalizacja, linki, usługa
+  pierwszoplanowa) nie — CI je kompiluje, ale nie uruchamia
+- **jazda w grupie nie była sprawdzona na dwóch telefonach naraz.** Cała
+  logika (kadencja, kolumna, alerty, pożegnania) ma testy bez brokera,
+  transport MQTT ma testy części czystych, ale połączenie przez WebSocket
+  za Caddym weryfikuje się dopiero w terenie
+- **iOS nie był uruchomiony na urządzeniu.** Kanały platformowe są komplet
+  i lustrzane wobec Androida, projekt buduje się w CI (`--no-codesign`), ale
+  nikt nie przejechał na tym trasy
 
 ## Do sprawdzenia na urządzeniu
 
 Czego `flutter test` nie dotknie, a co decyduje o tym, czy to działa
 w terenie:
 
+- **grupa przez Caddy, nie po `localhost:9001`.** Proxy WebSocketowe to
+  osobny punkt awarii i najbardziej prawdopodobne miejsce, w którym to padnie
+  (podprotokół `mqtt` w handshake'u)
+- **dwa telefony naraz**: kolejność kolumny, alert „odpadł" po oddaleniu,
+  znikanie uczestnika po wyjściu z grupy
+- **tunel**: czy po powrocie zasięgu pozycja idzie od razu, czy dopiero po
+  minucie heartbeatu
+- **zgaszony ekran**: czy drugi telefon nadal widzi znacznik (na iOS ma być
+  widoczna niebieska plakietka, na Androidzie powiadomienie)
+- **skaner w słońcu**, z cudzego ekranu, w rękawicach
+- **bateria na 200 km** w scenariuszu „grupa włączona, nawigacja wyłączona" —
+  to jedyny przypadek, w którym GPS i usługa chodzą bez ekranu jazdy
 - ładowanie `libvalhalla_ffi.so` i czas startu aktora (czytanie indeksu tara)
 - czas pierwszej i kolejnej trasy; pamięć podczas pętli z ośmioma kandydatami
 - trasa Kielce → Bieszczady **w trybie samolotowym**

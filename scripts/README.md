@@ -1,6 +1,6 @@
 # Pipeline danych
 
-Zamienia surowy plik OSM w cztery artefakty, z których żyje reszta systemu.
+Zamienia surowy plik OSM w artefakty, z których żyje reszta systemu.
 Licencja katalogu: Apache-2.0. Dane wynikowe: ODbL.
 
 ```bash
@@ -21,7 +21,40 @@ kaflami „mapy krętości".
 | `tiles/curvy.pmtiles` | warstwa „mapa krętości" |
 | `curvy_corridors_<region>.sqlite` | generator pętli — snap do krętego korytarza |
 | `poi_<region>.sqlite` | warstwa AI — źródło współrzędnych |
+| `geocode_<region>.sqlite` | geokoder instancji — wyszukiwarka miejsc |
 | graf GraphHoppera | buduje się przy pierwszym starcie kontenera |
+
+## `geocode_index.py` i `geocode_server.py`
+
+Zamiana tekstu na współrzędne, czyli wyszukiwarka miejsc w plannerze.
+
+Photon (profil `full`) zostaje w compose jako alternatywa, ale nie da się
+go postawić na region: mirror publikuje zrzuty **per kontynent** — Europa
+to 12,9 GB zrzutu JSONL i kilkadziesiąt GB indeksu po imporcie, przy
+82 MB pliku województwa. Zapytanie o kraj (`REGION=poland`) kończy się 404.
+
+Indeks liczy się z tego samego `.osm.pbf`, co reszta pipeline'u, i waży
+kilka MB (świętokrzyskie: 23,7 tys. wpisów, 2,9 MB, ~60 s). Zawiera:
+
+| rodzaj | co |
+|---|---|
+| `place` | miejscowości (`place=city..hamlet`) |
+| `poi` | nazwane obiekty: zamek, jezioro, przełęcz, stacja, hotel… |
+| `street` | drogi z nazwą, zdeduplikowane po nazwie w komórce ~5 km |
+
+Numerów domów **nie** indeksujemy: to setki tysięcy węzłów `addr:*` na
+region, a punkt startowy trasy wybiera się z mapy albo z GPS-a.
+
+Serwer odpowiada w **kształcie Photona** (GeoJSON `FeatureCollection`
+z `properties.name` / `street` / `city` / `state` / `osm_value`), więc
+`PhotonGeocoder` w rdzeniu obsługuje oba źródła bez jednej linijki
+różnicy — przełączenie to zmiana `reverse_proxy` w `Caddyfile`.
+
+Szukanie jest odporne na to, jak się pisze w rękawicy: FTS5 z
+`remove_diacritics 2` („checiny" → Chęciny), ostatni token jako prefiks
+(podpowiedzi w trakcie pisania), a ranking stawia miasto przed
+przystankiem o tej samej nazwie i bliskie przed dalekimi (`lat`/`lon`
+kierowcy w zapytaniu — „Nowa Wieś" bez tego jest bezużyteczna).
 
 ## `curvature_index.py`
 

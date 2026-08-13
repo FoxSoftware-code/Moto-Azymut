@@ -35,6 +35,7 @@
    │       → PMTiles          │
    │       → curvy_corridors  │
    │       → POI SQLite       │
+   │       → geocode SQLite   │
    └──────────────────────────┘
 ```
 
@@ -75,6 +76,8 @@ Implementacje (✓ = zrobione):
 | AiProvider | `NoopAiProvider` ✓ | wszystkie | 1 |
 | TileProvider | PMTiles przez `vector_map_tiles_pmtiles` ✓ | wszystkie | 1 / 2 |
 | PoiSource | `HttpPoiSource` ✓ (instancja `/poi`) | wszystkie | 4 |
+| Geocoder | `PhotonGeocoder` ✓ (instancja `/geocode`) | wszystkie | 4 |
+| GroupTransport | `MqttGroupTransport` ✓ (MQTT po WebSockecie) | wszystkie | 5 |
 
 **`EmbeddedGraphHopper` wypadł z planu.** GraphHopper kompiluje custom
 modele Janinem — generuje bytecode JVM i ładuje go klasą w locie. Android
@@ -231,11 +234,38 @@ algorytm:
 
 1. `R = D / (2π) × k`, gdzie `k ≈ 0.65` (do kalibracji empirycznej)
 2. 4–6 punktów na okręgu, losowy offset kąta startowego
-3. **snap do krętego korytarza** (nie do najbliższej drogi) w promieniu 15 km
+3. **snap wg wybranego trybu** (`LoopAnchors`) w promieniu 15 km
 4. routing przez punkty profilem `curvy`
 5. scoring: odchyłka dystansu, średnia krętość, udział dróg głównych,
    kara za powtórzone odcinki
-6. 15–20 kandydatów → zwróć 3 najlepsze z opisem
+6. 15–20 kandydatów → **odsiew powyżej progu powtórek** → 3 najlepsze
+
+### Czym obsadzamy okrąg (`LoopAnchors`)
+
+Wybór charakteru, nie strojenie tego samego wyniku — te same 100 km z tego
+samego miejsca dają trzy różne wycieczki:
+
+| Tryb | Snap do | Wymaga |
+|---|---|---|
+| `corridors` | krętych odcinków z bazy | `curvy_corridors` |
+| `places` | miast, miasteczek i wsi | `/geocode/near` |
+| `circle` | niczego — punkt zostaje na okręgu | — |
+
+Tryb bez pokrycia w instancji jest w arkuszu **wyszarzony, nie ukryty**:
+inaczej nie widać, że aplikacja umie więcej, niż ten serwer daje.
+
+### Próg powtórek
+
+Sama kara w scoringu nie wystarczała. Powtórki ważą teraz tyle, co dystans
+i krętość (0,30 zamiast 0,15), ale przy starcie w ślepym końcu doliny
+**każdy** kandydat ma ich dużo i ranking i tak pokazywał pętlę z 48% trasy
+przejechanej dwa razy — czyli jazdę tam i z powrotem podaną jako pętlę.
+
+Dlatego twardy sufit `maxRepeatShare = 0.35` odsiewa takie warianty
+z listy. Gdy nie zostaje nic, wracają najlepsze z flagą
+`LoopCandidate.overRepeatLimit`: pusta lista byłaby gorsza (kierowca stoi
+na poboczu i chce jechać), więc UI pokazuje je z ostrzeżeniem i mówi
+wprost, że z tego miejsca się nie da.
 
 Baza `curvy_corridors` (SQLite + R-tree) powstaje w preprocessingu i służy
 też jako warstwa wizualna „mapa krętości" — samodzielna funkcja produktowa.
@@ -286,6 +316,57 @@ Kafle są opcjonalne: tippecanoe nie jest wymaganą zależnością pipeline'u,
 więc instancja może ich po prostu nie mieć. Stąd zdolność `curvy_map`
 w `instance.json` — bez niej przełącznik w aplikacji się nie pojawia,
 zamiast włączać pustą warstwę.
+
+### Krętość samej trasy
+
+Warstwa pod trasą odpowiada na pytanie „którędy warto jechać", ale po
+policzeniu trasy linia ją zasłania — a kolory pod spodem i tak dotyczą dróg
+**obok** trasy, nie jej samej. Dlatego przy włączonej mapie krętości trasa
+koloruje się sama: `curvatureRuns()` w rdzeniu tnie ją na odcinki tym samym
+oknem 250 m i tymi samymi progami, co `curvature_index.py`, a rysowane są
+tym samym kolorem, co legenda. Test pilnuje, żeby progi się nie rozjechały —
+trasa mówiąca co innego niż mapa pod nią byłaby gorsza niż brak koloru.
+
+Liczy się to z geometrii, więc działa bez zasięgu i bez kafli krętości —
+czyli dokładnie tam, gdzie warstwa i tak by nie pomogła. Odcinek prosty
+zostaje kolorem trasy: brak krętości to brak wyróżnienia, a nie czwarty
+kolor do odczytania.
+
+## Geokoder (wyszukiwarka miejsc)
+
+Dwa pytania, jeden endpoint: `/geocode?q=` to „gdzie jest to, co wpisałem",
+a `/geocode/near?lat=&lon=&radius=` to „co tu jest" — miejscowości
+w promieniu, z `rank` (0 miasto … 4 przysiółek) i `population`. Drugiego
+używa generator pętli w trybie `places`; goły Photon go nie ma i odpowiada
+404, więc `HttpPlaceSource` zwraca wtedy pustą listę zamiast rzucać, a tryb
+jest w UI wyszarzony.
+
+Pole „szukaj" w plannerze woła `/geocode` i dostaje GeoJSON w kształcie
+Photona. Klientem jest `PhotonGeocoder` z rdzenia i **nie wie**, co stoi
+po drugiej stronie — instancja może podać jedno z dwóch:
+
+| źródło | kiedy |
+|---|---|
+| `scripts/geocode_server.py` (domyślnie) | indeks liczony z regionalnego `.osm.pbf`, kilka MB |
+| Photon (profil `full`) | gdy ktoś ma miejsce i chce pełnego geokodera |
+
+Domyślnie stoi własny indeks, bo Photona **nie da się postawić na
+region**: zrzuty są publikowane per kontynent (Europa to 12,9 GB JSONL
+i kilkadziesiąt GB indeksu po imporcie), a zapytanie o pojedynczy kraj
+kończy się 404 na mirrorze. Instancja rozwożąca jedno województwo
+płaciłaby za geokoder kilkaset razy więcej miejsca niż za wszystkie
+pozostałe dane razem wzięte.
+
+Cena tej decyzji: własny indeks zna miejscowości, nazwane obiekty
+i ulice, ale **nie zna numerów domów** i nie ma rozmytego dopasowania
+literówek. Dla planowania trasy motocyklowej to wymiana korzystna —
+punkt startowy bierze się z GPS-a albo z mapy, a celem jest miejscowość,
+przełęcz albo zamek. Kto potrzebuje adresów, przełącza `reverse_proxy`
+w `Caddyfile` na Photona; aplikacja tej zmiany nie zauważy.
+
+Bez indeksu (i bez Photona) instancja nie deklaruje zdolności
+`geocoding`, a aplikacja **chowa wyszukiwarkę** zamiast wysyłać
+zapytania tam, gdzie nikt nie odpowiada.
 
 ## Warstwa AI
 
@@ -379,16 +460,116 @@ Lokalizacja: **własny kanał do `android.location.LocationManager`**,
 świadomie bez `geolocatora`, który ciągnie `play-services-location`
 (patrz „Gotowość na F-Droid”).
 
+## Wygląd: jeden system, nie siedem ekranów
+
+Wszystko, co widać, bierze kolor, odstęp i czas animacji z `app/lib/src/ui/`:
+
+- `tokens.dart` — skala odstępów, promienie, cele dotykowe (**52 dp**, nie
+  domyślne 40: celuje w nie palec w rękawicy), czasy animacji oraz
+  `MotoTokens` jako `ThemeExtension` na kolory, których nie ma w
+  `ColorScheme`: linia trasy, jej obwódka, odcinek przejechany, kropka
+  pozycji, ostrzeżenie, tarcza ograniczenia. Wcześniej siedziały wprost
+  w widgetach (`Colors.white`, `black38`, `green.shade700`) i ciemny motyw
+  dostawał białe obwódki na czarnej mapie;
+- `palettes.dart` — **dwie palety**: „Ziemia” (dotychczasowy brąz) i
+  „Azymut” (grafit z bursztynem, mocniejszy kontrast na ciepłych kaflach).
+  Wybór jest ustawieniem, a nie decyzją w kodzie, bo rozstrzyga się go
+  patrząc na mapę w słońcu, nie na próbkę w edytorze;
+- `theme.dart` — `motoTheme()` ustala raz to, co każdy widget wcześniej
+  dobierał sobie sam (wysokość przycisku, promień arkusza, kształt pola).
+  Osobno `motoDrivingTheme()`: ekran jazdy ma **własną jasność**, wyliczaną
+  z pory doby i pozycji (`SolarClock` w rdzeniu, wzór astronomiczny, bez
+  sieci). Telefon w uchwycie w pełnym słońcu ma świecić jasno mimo
+  ciemnego motywu systemu, a po zmierzchu zgasnąć mimo jasnego — nikt nie
+  grzebie w ustawieniach o zmierzchu, w kasku, na poboczu;
+- `components/` — komponenty wspólne dla planera i nawigacji (przycisk
+  mapy, znacznik ostrzeżenia, tarcza ograniczenia, baner stanu). Były po
+  dwa razy, w dwóch plikach, i po cichu się rozjeżdżały.
+
+Układ obu ekranów z mapą jest **nakładkowy**: mapa idzie przez cały ekran,
+a dane pływają nad nią. W planerze dolny arkusz ma trzy stany (akcja →
+podsumowanie → punkty i warianty), a kadr trasy liczy margines z jego
+aktualnej wysokości, zamiast ze stałej. Ekran jazdy stracił cztery pasy
+ułożone nad mapą na rzecz jednej karty manewru — przy komplecie pasów
+mapie zostawało niecałe pół wysokości, co w izometrii znaczyło „widzisz
+drogę na sto metrów przed sobą”.
+
+Komunikat, który jest **właściwością trasy** (poza pobranym regionem,
+policzone na telefonie, pętla bez korytarzy), zostaje na ekranie jako
+baner. SnackBar zostaje tam, gdzie mówi o zdarzeniu sprzed sekundy —
+przy cofnięciu skasowanego punktu.
+
 ## Jazda w grupie
 
 MQTT (Mosquitto), temat `grupa/{uuid}/{rider}`. Dołączenie przez QR/link,
-bez rejestracji. Sesja wygasa po N godzinach, **brak trwałego zapisu
-pozycji** — to jednocześnie decyzja produktowa i zdjęcie z siebie ciężaru
-RODO. Payload ~40 B co 10–15 s przy ruchu, heartbeat 60 s na postoju.
-Kompatybilność z protokołem OwnTracks daje darmowych klientów zapasowych.
+bez rejestracji. Zaproszenie wygasa po **ośmiu godzinach** (jeden dzień
+jazdy), a broker stoi z `persistence false` — **żadna pozycja nie ląduje na
+dysku**. To jednocześnie decyzja produktowa i zdjęcie z siebie ciężaru RODO.
+Payload ~40 B co 12 s przy ruchu, heartbeat 60 s na postoju. Kompatybilność
+z protokołem OwnTracks daje darmowych klientów zapasowych.
 
-Alerty: „uczestnik odpadł od grupy", „ktoś stoi >3 min", odległość do
-ostatniego w kolumnie.
+Alerty: „uczestnik odpadł od grupy", „ktoś stoi >3 min", „nie daje znaku
+życia", odległość do ostatniego w kolumnie. Wszystkie z potwierdzeniami
+i histerezą, jak zjazd z trasy w nawigacji — jedna zgubiona wiadomość
+w tunelu nie ma prawa ogłosić, że ktoś odpadł.
+
+Podział warstw jest ten sam, co przy nawigacji: `GroupSession` w rdzeniu to
+czysta funkcja stanu (kadencja publikacji, kolumna, wygaszanie), a
+`GroupTransport` jest jedynym miejscem, które wie o MQTT. Całość testuje się
+bez brokera i bez telefonu.
+
+Rozstrzygnięcia, które wyszły z pisania tej warstwy:
+
+- **QoS 0, nigdy 1.** `retain_available false` i tak zabrania retain,
+  a przy `max_queued_messages 100` QoS 1 dostarczyłby po powrocie zasięgu
+  pozycję sprzed dwóch minut — czyli kłamstwo na mapie. Pozycja jest próbką,
+  którą i tak zastąpi następna za kilkanaście sekund;
+- **keepalive 45 s** przy brokerowym `max_keepalive 120`: bindowanie NAT
+  w sieci komórkowej pada wcześniej niż limit brokera;
+- **podprotokół WebSocketa `mqtt`, ustawiony ręcznie.** Domyślna lista
+  `mqtt_client` zawiera `mqttv3.1`, którego Mosquitto na listenerze
+  `protocol websockets` odrzuca już w handshake'u. To jest najczęstsza
+  przyczyna „działa po 1883, nie działa przez Caddy", a komunikat błędu nic
+  o tym nie mówi;
+- **„ostatnia wola" nie usuwa uczestnika z sesji.** LWT idzie w formacie
+  OwnTracks (`_type: lwt`), więc widzą go klienci zapasowi, ale rdzeń
+  odrzuca go jako „nie pozycję" — usunięcie jest osobnym strumieniem
+  `departures` po stronie transportu. Rdzeń nadal nie zna pojęcia last will;
+- **adres brokera wyprowadzamy z adresu instancji** (`https → wss`,
+  `http → ws`), bo `endpoints.mqtt_ws` jest ścieżką względną. Port brokera
+  wpisany na sztywno w `instance.json` jest błędny u każdego poza autorem
+  instancji;
+- **identyfikator klienta MQTT ≠ identyfikator uczestnika.** Losowy człon
+  doklejamy raz na dołączenie, a nie na próbę połączenia: ponowienie po
+  tunelu ma wykopać własnego ducha, ale dwa telefony tej samej osoby nie
+  mogą wykopywać się nawzajem w pętli.
+
+Gdzie to widać: osobny ekran „Grupa" (kolumna, alerty, zaproszenie z kodem
+QR), znaczniki uczestników na mapie planera i na ekranie jazdy oraz alerty
+czytane tym samym głosem, co manewry. Podział komunikatów jest ten sam, co
+w reszcie aplikacji: stan połączenia to **baner** (właściwość), alert
+w trakcie jazdy to **pas** znikający po 20 s (zdarzenie), a SnackBar nie
+wchodzi na ekran jazdy w ogóle — zakrywa dolny pasek i nie da się go zamknąć
+w rękawicy.
+
+### Pozycja przy zgaszonym ekranie
+
+Bez tego kolega, który schowa telefon do kieszeni, znika reszcie grupy
+z mapy po 90 sekundach jako „przestarzały" — funkcja wygląda na zepsutą
+dokładnie wtedy, gdy działa.
+
+Na Androidzie robi to **usługa pierwszoplanowa** (`LocationService`) ze
+stałym powiadomieniem; nasłuch odbiornika przenosi się wtedy z `MainActivity`
+do usługi, bo listener przypięty do ekranu gaśnie razem z nim. W danej chwili
+nasłuchuje dokładnie jedno z dwojga. Na iOS wystarcza `UIBackgroundModes:
+location` plus `allowsBackgroundLocationUpdates` — z niebieską plakietką,
+która mówi użytkownikowi wprost, że coś czyta jego położenie.
+
+**`ACCESS_BACKGROUND_LOCATION` świadomie nie ma**, tak samo jak zgody
+`Always` na iOS: usługa startuje z pierwszego planu (użytkownik właśnie
+dołączył do grupy albo ruszył w trasę), więc system ich nie wymaga. To jedno
+uprawnienie mniej do audytu przed F-Droidem i brak osobnego przeglądu
+„background location" w sklepach. Pilnuje tego CI.
 
 ## Dane
 
@@ -401,6 +582,7 @@ ostatniego w kolumnie.
 | Kafle Valhalli (`tiles.tar`) | `valhalla_build_tiles` + `_extract` | ~80–200 MB / województwo |
 | `curvy_corridors_<region>_mobile.sqlite` | ten sam skrypt, `--no-geometry` | kilka MB |
 | `poi.sqlite` | osmium + filtr kategorii | kilkaset MB |
+| `geocode_<region>.sqlite` | własny skrypt (`geocode_index.py`) | kilka MB |
 
 Offline na telefonie: podział per województwo. Trasy przecinające granicę
 wymagają pobrania sąsiedniego regionu (komunikat w UI, nie cichy błąd).
@@ -499,6 +681,16 @@ Publikacja w F-Droid wymaga braku zależności zamkniętych. Konsekwencje
 podejmowane **teraz**, nie później:
 
 - lokalizacja przez `LocationManager` / GMS-free plugin, nie Google Play Services
+- **skanowanie kodów QR przez `camera` + `zxing2`, nigdy `mobile_scanner`.**
+  Ta ostatnia ciągnie `com.google.mlkit:barcode-scanning`, czyli blob
+  z repozytorium Google — koniec drogi do F-Droida. `camera_android_camerax`
+  stoi na androidx (zero Play Services), a dekoder jest czystym Dartem, więc
+  cały tor skanowania testuje się bez telefonu
+- jazda w grupie na `mqtt_client` — czysty Dart, MIT, zero zależności
+  natywnych. Kod QR z zaproszeniem rysuje `qr_flutter`, też czysty Dart
+- lista zakazanych pakietów jest **sprawdzana w CI** (job „Licencje"), a nie
+  pamiętana przez recenzenta: każda z nich wchodzi do projektu jako „tylko
+  jedna wtyczka"
 - mapy MapLibre, nigdy Mapbox SDK (licencja). W praktyce klient używa
   `flutter_map` + `vector_map_tiles_pmtiles` — to czysty Dart, renderuje
   style w formacie MapLibre i czyta PMTiles bez tileservera, więc spełnia
@@ -539,7 +731,7 @@ w środowisku open source.
 | 2 | Nawigacja, TTS PL, offline PMTiles, mapa krętości | **gotowe** — nawigacja, TTS, kafle, mapa krętości, pobieranie regionów z wznawianiem |
 | 3 | Generator pętli, offline routing | generator wpięty w UI (trzy warianty); korytarze **na urządzeniu** (`SqliteCorridorSource`); cała warstwa Dart routingu offline gotowa i przetestowana (profile, kształtowanie trasy korytarzami, zapytanie/odpowiedź Valhalli, wybór silnika, UI). **Zostaje warstwa natywna**: `libvalhalla_ffi.so` i `ValhallaFfiActor` |
 | 4 | Warstwa AI, udostępnianie tras linkiem | **gotowe** — planowanie zdaniem (`/ai` + `/poi`), link z planem, otwieranie linku z systemu |
-| 5 | Jazda w grupie, start prac nad iOS | — |
+| 5 | Jazda w grupie, start prac nad iOS | **gotowe** — grupa po MQTT (ekran, znaczniki na obu mapach, alerty głosem, zaproszenie linkiem i kodem QR ze skanerem), pozycja przy zgaszonym ekranie na obu platformach; iOS ma komplet kanałów platformowych i buduje się w CI. **Nie sprawdzone na fizycznych urządzeniach** |
 
 Generator pętli powstał wcześniej, niż zakładała kolejność faz: jest czystą
 logiką, więc dało się go napisać i przetestować razem z rdzeniem, bez

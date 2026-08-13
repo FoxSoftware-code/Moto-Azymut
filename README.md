@@ -3,12 +3,20 @@
 Otwarty planer i nawigacja tras motocyklowych. Kręte drogi, boczne asfalty,
 szutry. Dane z OpenStreetMap. Działa offline. Bez kont, bez śledzenia.
 
-**Status: faza 4 zamknięta — trasę można ułożyć zdaniem i podać dalej
-linkiem.** Stoi pipeline danych, stos serwerowy i aplikacja: kafle z własnej
+**Status: faza 5 zamknięta — grupa jedzie razem i widzi się nawzajem.**
+Stoi pipeline danych, stos serwerowy i aplikacja: kafle z własnej
 instancji albo z regionu pobranego na telefon, mapa krętości jako warstwa
 do włączenia, pięć profili, dwa suwaki strojenia, pętle w trzech wariantach
 snapowane do krętych dróg, eksport GPX i linkiem, turn-by-turn
-z zapowiedziami po polsku, planowanie językiem naturalnym.
+z zapowiedziami po polsku, planowanie językiem naturalnym oraz jazda
+w grupie.
+
+Grupa działa **bez kont i bez zapisu**: dołącza się kodem QR albo linkiem,
+pozycje lecą przez MQTT na własnej instancji, broker nie zapisuje ich na
+dysk, a zaproszenie wygasa po ośmiu godzinach. Format na drucie jest zgodny
+z OwnTracks, więc kolega z inną aplikacją nadal jest widoczny na mapie.
+Pozycja idzie także przy zgaszonym ekranie — inaczej ktoś, kto schowa telefon
+do kieszeni, znikałby reszcie po półtorej minuty.
 
 Pobrany region daje mapę, kafle routingu i bazę krętych korytarzy —
 każde do pobrania osobno, bo graf waży kilkakrotnie więcej niż reszta.
@@ -70,7 +78,7 @@ Instancja wystawia **jeden port — 8080**. Wszystko idzie przez Caddy:
 | `/regions.json` | co da się pobrać na telefon i ile to waży |
 | `/corridors` | kręte drogi w promieniu od punktu (dla generatora pętli) |
 | `/hazards.geojson` | fotoradary i miejsca podwyższonego ryzyka (opcjonalne) |
-| `/geocode` | wyszukiwanie miejsc (Photon, profil `full`) |
+| `/geocode` | wyszukiwanie miejsc (lokalny indeks; Photon jako alternatywa, profil `full`) |
 | `/poi` | miejsca z OSM dla planowania zdaniem (profil `ai`) |
 | `/ai` | proxy do modelu językowego, zgodne z OpenAI (profil `ai`) |
 | `:1883` / `:9001` | MQTT jazdy w grupie |
