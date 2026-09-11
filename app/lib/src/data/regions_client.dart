@@ -7,7 +7,8 @@ import 'instance_config.dart';
 /// Rodzaje plików regionu, tak jak nazywa je `scripts/regions_index.py`.
 ///
 /// Każdy rodzaj to osobne pobranie i osobna zdolność bez zasięgu:
-/// [tiles] daje mapę, [graph] trasy, [corridors] snap do krętych dróg.
+/// [tiles] daje mapę, [graph] trasy, [corridors] snap do krętych dróg,
+/// [elevation] przewyższenia.
 /// Rozdzielenie jest celowe — graf waży kilkakrotnie więcej niż reszta
 /// i użytkownik ma prawo wziąć samą mapę.
 abstract final class RegionKind {
@@ -23,6 +24,10 @@ abstract final class RegionKind {
   /// Baza krętych korytarzy (SQLite + R-tree) w wersji mobilnej.
   static const corridors = 'corridors';
 
+  /// Raster wysokości terenu (`scripts/elevation_index.py`). Bez niego
+  /// trasa liczy się tak samo, tylko bez przewyższeń.
+  static const elevation = 'elevation';
+
   /// Rozszerzenie pliku na dysku. Rodzaj spoza tej mapy jest **pomijany**,
   /// a nie zapisywany pod zgadniętą nazwą: instancja nowsza od aplikacji
   /// może ogłosić rodzaj, którego ta wersja nie umie użyć.
@@ -31,6 +36,7 @@ abstract final class RegionKind {
     curvy: '.pmtiles',
     graph: '.tar',
     corridors: '.sqlite',
+    elevation: '.bin',
   };
 
   static bool known(String kind) => extensions.containsKey(kind);

@@ -1,8 +1,11 @@
 import '../../geo.dart';
 import '../../loop/corridor_shaper.dart';
 import '../../models.dart';
+import '../../offline/elevation.dart';
+import '../blocked_area.dart';
 import '../profiles.dart';
 import '../routing_provider.dart';
+import '../routing_reason.dart';
 import 'offline_profile.dart';
 import 'valhalla_actor.dart';
 import 'valhalla_request.dart';
@@ -19,11 +22,14 @@ import 'valhalla_response.dart';
 ///   bo wybór zależy od pokrycia regionem i od trybu z ustawień;
 /// - nie ukrywa, że policzyła trasę inaczej — każdy wynik niesie
 ///   [RouteSource] z nazwami korytarzy i informacją o zejściu profilu.
-class ValhallaRoutingProvider implements RoutingProvider {
+class ValhallaRoutingProvider
+    with DefaultRouteAlternatives
+    implements RoutingProvider {
   ValhallaRoutingProvider({
     required this.actor,
     required this.offlineProfiles,
     this.shaper,
+    this.elevation,
     this.language = 'pl-PL',
   });
 
@@ -37,6 +43,14 @@ class ValhallaRoutingProvider implements RoutingProvider {
   /// trasa nadal powstaje, tylko prostsza, i [RouteSource.corridorNames]
   /// zostaje puste, żeby UI mogło to powiedzieć.
   final CorridorRouteShaper? shaper;
+
+  /// Raster wysokości z paczki regionu. `null`, gdy nie pobrano — trasa
+  /// powstaje tak samo, tylko bez przewyższeń, a UI mówi o tym wprost.
+  ///
+  /// Valhalla nie zwraca przewyższeń w `/route`, a jej `elevation_interval`
+  /// i tak wymagałby danych wysokościowych na telefonie — więc próbkujemy
+  /// je sami po gotowej geometrii. Kafle i warstwa natywna zostają nietknięte.
+  final ElevationSource? elevation;
 
   final String language;
 
@@ -56,18 +70,18 @@ class ValhallaRoutingProvider implements RoutingProvider {
     List<Waypoint> points,
     RouteProfile profile, {
     ProfileTuning tuning = ProfileTuning.neutral,
+    List<BlockedArea> blockedAreas = const [],
   }) async {
     if (points.length < 2) {
       throw RoutingException(
         RoutingErrorKind.pointNotFound,
-        'Trasa potrzebuje co najmniej dwóch punktów.',
+        const TooFewPoints(),
       );
     }
     if (!actor.ready) {
       throw RoutingException(
         RoutingErrorKind.server,
-        'Silnik na telefonie nie wstał. Sprawdź, czy region z plikiem '
-        'routingu jest pobrany.',
+        const PhoneEngineNotStarted(),
       );
     }
 
@@ -89,12 +103,12 @@ class ValhallaRoutingProvider implements RoutingProvider {
     } on ValhallaUnavailable catch (e) {
       throw RoutingException(
         RoutingErrorKind.server,
-        'Silnik na telefonie przestał odpowiadać.',
+        const PhoneEngineStopped(),
         details: e.message,
       );
     }
 
-    return parseRouteResponse(
+    final route = parseRouteResponse(
       reply,
       profileId: profile.id,
       source: RouteSource(
@@ -104,6 +118,15 @@ class ValhallaRoutingProvider implements RoutingProvider {
         degradedFrom: resolved.degradedFrom,
       ),
     );
+
+    final elevation = this.elevation;
+    if (elevation == null) return route;
+    final gain = elevationGain(route.points, elevation);
+    // `null` znaczy „raster nie pokrywa tej trasy" — wtedy zostają
+    // przewyższenia z parsera, czyli `null`. Doklejanie zera byłoby
+    // dokładnie tym kłamstwem, którego unika parser.
+    if (gain == null) return route;
+    return route.copyWith(ascendM: gain.ascend, descendM: gain.descend);
   }
 
   @override
@@ -116,8 +139,7 @@ class ValhallaRoutingProvider implements RoutingProvider {
   }) async =>
       throw RoutingException(
         RoutingErrorKind.unknown,
-        'Silnik na telefonie nie układa pętli samodzielnie. Pętlę składa '
-        'generator ze zwykłych tras — to wejście jest tylko fallbackiem.',
+        const RoundTripNotSupportedByPhone(),
       );
 
   Future<ShapedRoute> _shape(
@@ -153,7 +175,7 @@ class ValhallaRoutingProvider implements RoutingProvider {
     if (requested == null) {
       throw RoutingException(
         RoutingErrorKind.unknown,
-        'Silnik na telefonie nie zna profilu „$profileId”.',
+        UnknownOfflineProfile(profileId),
       );
     }
     final fallbackId = requested.degradedTo;

@@ -5,6 +5,7 @@ import '../geocoding/place_source.dart';
 import '../models.dart';
 import '../routing/profiles.dart';
 import '../routing/routing_provider.dart';
+import '../routing/routing_reason.dart';
 import 'corridor_source.dart';
 import 'loop_scoring.dart';
 
@@ -108,8 +109,12 @@ class LoopPlanner {
   final LoopScorer scorer;
 
   /// `R = D / (2π) × k`. Współczynnik zbija promień, bo drogi nie
-  /// biegną po okręgu — realna trasa jest dłuższa niż obwód. 0.65 to
-  /// wartość wyjściowa do kalibracji empirycznej.
+  /// biegną po okręgu — realna trasa jest dłuższa niż obwód.
+  ///
+  /// 0.65 to wciąż wartość zgadnięta, ale już **mierzalna**:
+  /// `tool/calibrate_loop.dart` liczy medianę i p90 odchyłki od zadanego
+  /// dystansu dla siatki `k` na żywej instancji. Przy podmianie tej liczby
+  /// nie trzeba ruszać testów — czytają ją stąd.
   final double circleFactor;
 
   final double maxRepeatShare;
@@ -122,6 +127,47 @@ class LoopPlanner {
   ///
   /// [onProgress] dostaje (policzone, wszystkie) — generowanie pętli to
   /// kilkanaście zapytań do silnika i UI musi mieć co pokazywać.
+  /// Pętla na czas: dopasowuje dystans iteracyjnie do docelowego czasu jazdy.
+  Future<List<LoopCandidate>> planByDuration({
+    required LatLng start,
+    required int durationS,
+    required RouteProfile profile,
+    ProfileTuning tuning = ProfileTuning.neutral,
+    LoopAnchors anchors = LoopAnchors.corridors,
+    int? seed,
+    void Function(int done, int total)? onProgress,
+  }) async {
+    if (durationS < 1800) {
+      throw ArgumentError.value(durationS, 'durationS', 'Poniżej 30 min nie ma sensu');
+    }
+    // Start: ~55 km/h średnio na krętej trasie.
+    var distanceM = (durationS / 3600.0 * 55000).round().clamp(10000, 600000);
+    List<LoopCandidate>? last;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      last = await plan(
+        start: start,
+        distanceM: distanceM,
+        profile: profile,
+        tuning: tuning,
+        anchors: anchors,
+        seed: seed,
+        onProgress: onProgress,
+      );
+      if (last.isEmpty) break;
+      final actual = last.first.route.durationS;
+      if (actual <= 0) break;
+      final err = (actual - durationS).abs() / durationS;
+      if (err < 0.12) return last;
+      distanceM =
+          (distanceM * durationS / actual).round().clamp(10000, 600000);
+    }
+    if (last != null && last.isNotEmpty) return last;
+    throw RoutingException(
+      RoutingErrorKind.noConnection,
+      const NoLoopFound(),
+    );
+  }
+
   Future<List<LoopCandidate>> plan({
     required LatLng start,
     required int distanceM,
@@ -193,8 +239,7 @@ class LoopPlanner {
     if (candidates.isEmpty) {
       throw RoutingException(
         RoutingErrorKind.noConnection,
-        'Nie udało się ułożyć żadnej pętli z tego miejsca. '
-        'Spróbuj innego dystansu albo luźniejszego profilu.',
+        const NoLoopFound(),
       );
     }
 

@@ -18,7 +18,7 @@ Route _route() {
     durationS: 300,
     instructions: [
       const Instruction(
-        sign: ManeuverText.signContinue,
+        sign: ManeuverSign.straight,
         text: 'Continue',
         distanceM: 2000,
         durationS: 200,
@@ -26,7 +26,7 @@ Route _route() {
         streetName: 'Wojewódzka 969',
       ),
       const Instruction(
-        sign: ManeuverText.signRight,
+        sign: ManeuverSign.right,
         text: 'Turn right',
         distanceM: 1000,
         durationS: 100,
@@ -34,7 +34,7 @@ Route _route() {
         streetName: 'Leśna',
       ),
       const Instruction(
-        sign: ManeuverText.signFinish,
+        sign: ManeuverSign.finish,
         text: 'Arrive',
         distanceM: 0,
         durationS: 0,
@@ -45,95 +45,6 @@ Route _route() {
 }
 
 void main() {
-  group('ManeuverText — odmiana odległości', () {
-    const t = ManeuverText();
-
-    test('metry zaokrąglane tak, jak mówi człowiek', () {
-      expect(t.distance(287), '300 metrów');
-      expect(t.distance(120), '100 metrów');
-      expect(t.distance(46), '50 metrów');
-    });
-
-    test('polska odmiana przez liczbę', () {
-      expect(t.distance(1000), '1 kilometr');
-      expect(t.distance(2000), '2 kilometry');
-      expect(t.distance(5000), '5 kilometrów');
-      // 12 i 22 to klasyczna pułapka: 22 kilometry, ale 12 kilometrów.
-      expect(t.distance(12000), '12 kilometrów');
-      expect(t.distance(22000), '22 kilometry');
-      expect(t.distance(20), '20 metrów');
-      expect(t.distance(100), '100 metrów');
-    });
-
-    test('połówki kilometra poniżej 10 km', () {
-      expect(t.distance(1500), '1,5 kilometra');
-      expect(t.distance(3400), '3,5 kilometra');
-    });
-  });
-
-  group('ManeuverText — manewry', () {
-    const t = ManeuverText();
-
-    test('skręt z nazwą ulicy', () {
-      expect(
-        t.maneuver(const Instruction(
-            sign: ManeuverText.signRight,
-            text: '',
-            distanceM: 0,
-            durationS: 0,
-            pointIndex: 0,
-            streetName: 'Kwiatowa')),
-        'w prawo w Kwiatowa',
-      );
-    });
-
-    test('rondo mówi numer zjazdu', () {
-      expect(
-        t.maneuver(const Instruction(
-            sign: ManeuverText.signRoundabout,
-            text: '',
-            distanceM: 0,
-            durationS: 0,
-            pointIndex: 0,
-            exitNumber: 3)),
-        'na rondzie 3. zjazd',
-      );
-    });
-
-    test('cel nie dokleja nazwy ulicy', () {
-      expect(
-        t.maneuver(const Instruction(
-            sign: ManeuverText.signFinish,
-            text: '',
-            distanceM: 0,
-            durationS: 0,
-            pointIndex: 0,
-            streetName: 'Kwiatowa')),
-        'jesteś na miejscu',
-      );
-    });
-
-    test('nieznany kod nie ucina zdania — wraca tekst z silnika', () {
-      expect(
-        t.maneuver(const Instruction(
-            sign: 99, text: 'Wjedź na prom', distanceM: 0, durationS: 0, pointIndex: 0)),
-        'Wjedź na prom',
-      );
-    });
-
-    test('zapowiedź składa odległość z manewrem', () {
-      const instruction = Instruction(
-          sign: ManeuverText.signRight,
-          text: '',
-          distanceM: 0,
-          durationS: 0,
-          pointIndex: 0,
-          streetName: 'Leśna');
-      expect(t.announcement(instruction, 300), 'za 300 metrów w prawo w Leśna');
-      expect(t.announcement(instruction, 12), 'teraz w prawo w Leśna');
-    });
-  });
-
   group('NavigationSession — postęp', () {
     test('rzutuje pozycję na trasę i liczy pozostały dystans', () {
       final route = _route();
@@ -198,7 +109,7 @@ void main() {
       final far = destination(route.points[5], 300, 0);
       session.update(far);
       session.update(far);
-      expect(session.update(far).announcement, 'Zjechałeś z trasy');
+      expect(session.update(far).announcement, isA<OffRoute>());
       expect(session.update(far).announcement, isNull);
     });
   });
@@ -207,16 +118,19 @@ void main() {
     test('manewr zapowiadany na kolejnych progach', () {
       final route = _route();
       final session = NavigationSession(route: route);
-      final spoken = <String>[];
+      final spoken = <ManeuverAhead>[];
       // Podjeżdżamy do skrętu w prawo na 2. km.
       for (final d in [1000.0, 1600.0, 1850.0, 1975.0]) {
         final s = session.update(destination(route.points.first, d, 90));
-        if (s.announcement != null) spoken.add(s.announcement!);
+        if (s.announcement != null) spoken.add(s.announcement! as ManeuverAhead);
       }
+      // Sesja decyduje KIEDY się odezwać, nie CO powiedzieć: sprawdzamy
+      // progi i manewr, a brzmienie zdania testuje warstwa językowa
+      // w aplikacji (app/test/phrases_test.dart).
       expect(spoken, hasLength(3));
-      expect(spoken[0], contains('400 metrów'));
-      expect(spoken[1], contains('w prawo'));
-      expect(spoken.last, startsWith('teraz'));
+      expect(spoken[0].distanceM, closeTo(400, 60));
+      expect(spoken[1].instruction.sign, ManeuverSign.right);
+      expect(spoken.last.distanceM, lessThan(30));
     });
 
     test('ten sam próg nie odzywa się dwa razy', () {
@@ -252,7 +166,7 @@ void main() {
       final session = NavigationSession(route: route);
       final state = session.update(route.points.last);
       expect(state.arrived, isTrue);
-      expect(state.announcement, 'Jesteś na miejscu');
+      expect(state.announcement, isA<Arrived>());
     });
 
     test('po dojeździe stan zostaje, nawet gdy GPS odskoczy', () {
@@ -267,7 +181,7 @@ void main() {
       final route = _route();
       final session = NavigationSession(route: route);
       final state = session.update(destination(route.points.first, 1000, 90));
-      expect(state.nextManeuver?.sign, ManeuverText.signRight);
+      expect(state.nextManeuver?.sign, ManeuverSign.right);
       expect(state.distanceToManeuverM, closeTo(1000, 30));
     });
   });

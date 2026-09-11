@@ -6,6 +6,7 @@ import '../models.dart';
 import '../routing/profiles.dart';
 import '../routing/routing_provider.dart';
 import 'ai_provider.dart';
+import 'ai_reason.dart';
 import 'openai_provider.dart';
 import 'poi_source.dart';
 import 'tour.dart';
@@ -31,7 +32,7 @@ class TripPlan {
   /// Co poszło inaczej, niż prosił użytkownik. Pokazywane wprost:
   /// „prosiłeś o wodospady, w tej okolicy nie ma ani jednego” jest
   /// informacją, a cicha podmiana na coś innego — nie.
-  final List<String> notes;
+  final List<TripNote> notes;
 
   List<Waypoint> get waypoints =>
       waypointsFor(start, stops, roundTrip: intent.roundTrip);
@@ -114,7 +115,7 @@ class TripPlanner {
     String? fallbackProfileId,
   }) async {
     final intent = await ai.parseIntent(prompt);
-    final notes = <String>[];
+    final notes = <TripNote>[];
 
     final start = await _resolveStart(intent, near, notes);
     final profile = _profileFor(intent, fallbackProfileId);
@@ -130,9 +131,7 @@ class TripPlanner {
     if (candidates.isEmpty && intent.poiTags.isNotEmpty) {
       // Zamiast cichej podmiany na „cokolwiek w okolicy”: powiedz, że tego
       // tu nie ma, i spróbuj bez filtra kategorii.
-      notes.add(
-        'W tej okolicy nie ma nic z kategorii: ${intent.poiTags.join(', ')}.',
-      );
+      notes.add(NoPoiOfKind(intent.poiTags));
       candidates.addAll(await poi.near(
         start,
         _searchRadiusM(maxKm, intent.roundTrip),
@@ -140,10 +139,7 @@ class TripPlanner {
       ));
     }
     if (candidates.isEmpty) {
-      throw AiException(
-        'W okolicy nie ma żadnych miejsc w bazie instancji — nie ma z czego '
-        'ułożyć trasy.',
-      );
+      throw AiException(const NoPlacesNearby());
     }
 
     final picked = _spread(candidates, maxKm);
@@ -171,15 +167,14 @@ class TripPlanner {
         viaNames: [for (final s in ordered) s.label],
       ));
     } on Object catch (_) {
-      notes.add('Trasa jest policzona, opisu nie udało się pobrać.');
+      notes.add(const DescriptionUnavailable());
     }
 
     if (intent.maxKm != null && route.distanceM > intent.maxKm! * 1000 * 1.25) {
-      notes.add(
-        'Trasa wyszła dłuższa niż zamówione ${intent.maxKm} km '
-        '(${(route.distanceM / 1000).round()} km) — tyle wychodzi przez '
-        'te miejsca.',
-      );
+      notes.add(LongerThanAsked(
+        askedKm: intent.maxKm!,
+        actualKm: (route.distanceM / 1000).round(),
+      ));
     }
 
     return TripPlan(
@@ -204,26 +199,24 @@ class TripPlanner {
   Future<LatLng> _resolveStart(
     TripIntent intent,
     LatLng near,
-    List<String> notes,
+    List<TripNote> notes,
   ) async {
     final query = intent.startQuery;
     if (query == null) return near;
     final coder = geocoder;
     if (coder == null) {
-      notes.add('Instancja nie ma wyszukiwarki miejsc — start wzięty '
-          'z bieżącej pozycji, a nie z „$query”.');
+      notes.add(NoGeocoderForStart(query));
       return near;
     }
     try {
       final places = await coder.search(query, near: near, limit: 1);
       if (places.isEmpty) {
-        notes.add('Nie znalazłem miejsca „$query” — start z bieżącej pozycji.');
+        notes.add(StartNotFound(query));
         return near;
       }
       return places.first.position;
     } on Object catch (_) {
-      notes.add('Wyszukiwarka miejsc nie odpowiedziała — start z bieżącej '
-          'pozycji, a nie z „$query”.');
+      notes.add(GeocoderUnavailable(query));
       return near;
     }
   }

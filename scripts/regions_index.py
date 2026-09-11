@@ -39,6 +39,7 @@ CURVY_NAME = "curvy.pmtiles"
 OFFLINE_KINDS = (
     ("graph", "valhalla_%s.tar"),
     ("corridors", "curvy_corridors_%s_mobile.sqlite"),
+    ("elevation", "elevation_%s.bin"),
 )
 
 

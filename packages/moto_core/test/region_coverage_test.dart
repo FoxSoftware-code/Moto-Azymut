@@ -20,7 +20,7 @@ void main() {
       [malopolska],
     );
     expect(result.covered, isTrue);
-    expect(result.message, isNull);
+    expect(result.uncoveredPoints, isEmpty);
     expect(result.usedRegions.single.id, 'małopolskie');
   });
 
@@ -28,7 +28,9 @@ void main() {
     final result = coverage.check([const LatLng(54.3, 18.6)], [malopolska]);
     expect(result.covered, isFalse);
     expect(result.uncoveredPoints, hasLength(1));
-    expect(result.message, contains('Pobierz'));
+    // Zdanie („Pobierz region…”) składa aplikacja — tutaj pilnujemy tego,
+    // z czego je składa: że w ogóle jest o czym mówić i że nie znamy regionu.
+    expect(result.usedRegions, isEmpty);
   });
 
   test('trasa przez dwa pobrane regiony jest pokryta', () {
@@ -40,14 +42,15 @@ void main() {
     expect(result.usedRegions, hasLength(2));
   });
 
-  test('wyjście poza region wymienia w komunikacie te, których użyto', () {
+  test('wyjście poza region niesie te regiony, których użyto', () {
     final result = coverage.check(
       [const LatLng(50.0, 20.0), const LatLng(52.2, 21.0)],
       [malopolska],
     );
     expect(result.covered, isFalse);
-    expect(result.message, contains('małopolskie'));
-    expect(result.message, contains('sąsiedni'));
+    // To z tej listy aplikacja składa „Trasa wychodzi poza pobrane regiony
+    // (małopolskie)” — bez niej komunikat nie miałby czego wymienić.
+    expect(result.usedRegions.single.id, 'małopolskie');
   });
 
   test('margines ostrzega, zanim trasa dotknie krawędzi wycinka', () {

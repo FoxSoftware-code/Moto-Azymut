@@ -201,9 +201,10 @@ void main() {
         ],
       });
       expect(e.kind, RoutingErrorKind.pointOutOfBounds);
-      // Komunikat ma podpowiadać rozwiązanie, nie tylko stwierdzać fakt.
-      expect(e.message, contains('sąsiedni region'));
-      expect(e.message, contains('Punkt 2'));
+      // Numer punktu musi przeżyć: bez niego komunikat nie wskazuje, który
+      // punkt przesunąć. `point_index` z `hints` jest liczony od zera.
+      expect(e.reason, isA<PointOutOfRegion>());
+      expect((e.reason as PointOutOfRegion).pointIndex, 1);
     });
 
     test('punkt bez drogi w pobliżu', () async {
@@ -224,7 +225,7 @@ void main() {
         ],
       });
       expect(e.kind, RoutingErrorKind.noConnection);
-      expect(e.message, contains('profil'));
+      expect(e.reason, isA<NoConnectionForProfile>());
     });
 
     test('odpowiedź, która nie jest JSON-em, to błąd serwera, nie crash', () async {

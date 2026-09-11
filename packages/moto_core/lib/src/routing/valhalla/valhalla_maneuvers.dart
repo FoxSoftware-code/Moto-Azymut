@@ -1,4 +1,4 @@
-import '../../navigation/maneuver_text.dart';
+import '../../navigation/maneuver_sign.dart';
 
 /// Tłumaczenie manewrów Valhalli na znaki GraphHoppera.
 ///
@@ -19,45 +19,45 @@ import '../../navigation/maneuver_text.dart';
 /// nie wystąpią przy costingu `motorcycle`, ale mają wpisy — kompletność
 /// tabeli jest tu ważniejsza od oszczędności miejsca.
 const Map<int, int> valhallaSignForType = {
-  0: ManeuverText.signContinue, // kNone
-  1: ManeuverText.signContinue, // kStart
-  2: ManeuverText.signContinue, // kStartRight
-  3: ManeuverText.signContinue, // kStartLeft
-  4: ManeuverText.signFinish, // kDestination
-  5: ManeuverText.signFinish, // kDestinationRight
-  6: ManeuverText.signFinish, // kDestinationLeft
-  7: ManeuverText.signContinue, // kBecomes — droga zmienia nazwę, nie kierunek
-  8: ManeuverText.signContinue, // kContinue
-  9: ManeuverText.signSlightRight, // kSlightRight
-  10: ManeuverText.signRight, // kRight
-  11: ManeuverText.signSharpRight, // kSharpRight
-  12: ManeuverText.signUturn, // kUturnRight
-  13: ManeuverText.signUturn, // kUturnLeft
-  14: ManeuverText.signSharpLeft, // kSharpLeft
-  15: ManeuverText.signLeft, // kLeft
-  16: ManeuverText.signSlightLeft, // kSlightLeft
-  17: ManeuverText.signContinue, // kRampStraight
+  0: ManeuverSign.straight, // kNone
+  1: ManeuverSign.straight, // kStart
+  2: ManeuverSign.straight, // kStartRight
+  3: ManeuverSign.straight, // kStartLeft
+  4: ManeuverSign.finish, // kDestination
+  5: ManeuverSign.finish, // kDestinationRight
+  6: ManeuverSign.finish, // kDestinationLeft
+  7: ManeuverSign.straight, // kBecomes — droga zmienia nazwę, nie kierunek
+  8: ManeuverSign.straight, // kContinue
+  9: ManeuverSign.slightRight, // kSlightRight
+  10: ManeuverSign.right, // kRight
+  11: ManeuverSign.sharpRight, // kSharpRight
+  12: ManeuverSign.uturn, // kUturnRight
+  13: ManeuverSign.uturn, // kUturnLeft
+  14: ManeuverSign.sharpLeft, // kSharpLeft
+  15: ManeuverSign.left, // kLeft
+  16: ManeuverSign.slightLeft, // kSlightLeft
+  17: ManeuverSign.straight, // kRampStraight
   // Zjazdy i rozwidlenia to „trzymaj się prawej/lewej”, a nie skręt:
   // na węźle nie ma w co skręcić, jest w czym zostać.
-  18: ManeuverText.signKeepRight, // kRampRight
-  19: ManeuverText.signKeepLeft, // kRampLeft
-  20: ManeuverText.signKeepRight, // kExitRight
-  21: ManeuverText.signKeepLeft, // kExitLeft
-  22: ManeuverText.signContinue, // kStayStraight
-  23: ManeuverText.signKeepRight, // kStayRight
-  24: ManeuverText.signKeepLeft, // kStayLeft
-  25: ManeuverText.signContinue, // kMerge
-  26: ManeuverText.signRoundabout, // kRoundaboutEnter
-  27: ManeuverText.signRoundabout, // kRoundaboutExit
-  28: ManeuverText.signContinue, // kFerryEnter
-  29: ManeuverText.signContinue, // kFerryExit
-  30: ManeuverText.signContinue, // kTransit
-  31: ManeuverText.signContinue, // kTransitTransfer
-  32: ManeuverText.signContinue, // kTransitRemainOn
-  33: ManeuverText.signContinue, // kTransitConnectionStart
-  34: ManeuverText.signContinue, // kTransitConnectionTransfer
-  35: ManeuverText.signContinue, // kTransitConnectionDestination
-  36: ManeuverText.signContinue, // kPostTransitConnectionDestination
+  18: ManeuverSign.keepRight, // kRampRight
+  19: ManeuverSign.keepLeft, // kRampLeft
+  20: ManeuverSign.keepRight, // kExitRight
+  21: ManeuverSign.keepLeft, // kExitLeft
+  22: ManeuverSign.straight, // kStayStraight
+  23: ManeuverSign.keepRight, // kStayRight
+  24: ManeuverSign.keepLeft, // kStayLeft
+  25: ManeuverSign.straight, // kMerge
+  26: ManeuverSign.roundabout, // kRoundaboutEnter
+  27: ManeuverSign.roundabout, // kRoundaboutExit
+  28: ManeuverSign.straight, // kFerryEnter
+  29: ManeuverSign.straight, // kFerryExit
+  30: ManeuverSign.straight, // kTransit
+  31: ManeuverSign.straight, // kTransitTransfer
+  32: ManeuverSign.straight, // kTransitRemainOn
+  33: ManeuverSign.straight, // kTransitConnectionStart
+  34: ManeuverSign.straight, // kTransitConnectionTransfer
+  35: ManeuverSign.straight, // kTransitConnectionDestination
+  36: ManeuverSign.straight, // kPostTransitConnectionDestination
 };
 
 /// Najwyższy typ manewru opisany w API Valhalli.
@@ -73,5 +73,5 @@ const int valhallaMaxManeuverType = 36;
 /// w złą stronę. W testach ten przypadek nie może się zdarzyć, bo tabela
 /// pokrywa cały zakres.
 int signForManeuverType(int? type) =>
-    type == null ? ManeuverText.signContinue
-                 : valhallaSignForType[type] ?? ManeuverText.signContinue;
+    type == null ? ManeuverSign.straight
+                 : valhallaSignForType[type] ?? ManeuverSign.straight;

@@ -39,6 +39,56 @@
    └──────────────────────────┘
 ```
 
+## Rdzeń nie układa zdań
+
+`moto_core` nie wie o Flutterze, MQTT, GPS-ie ani FFI — i tak samo **nie wie
+o polszczyźnie**. Wszystko, co użytkownik ma zobaczyć albo usłyszeć, wychodzi
+z rdzenia jako **wartość z parametrami**, a zdanie powstaje w `app/lib/src/text/`.
+
+| rdzeń oddaje | zamiast | zdanie składa |
+|---|---|---|
+| `RoutingReason` (25 wariantów, `sealed`) | komunikatu w `RoutingException` | `routingMessage` |
+| `AiReason`, `TripNote` (`sealed`) | komunikatu w `AiException`, `List<String> notes` | `aiMessage`, `tripNote` |
+| `Announcement` (`sealed`) | gotowego zdania z `NavigationSession` | `Phrases.announcement` |
+| `RouteNote`, `HazardKind`, `CoverageResult`, `GroupAlert` | getterów `.message` / etykiet | `routeNote`, `PlHazardPhrases`, `PlStatusPhrases` |
+| `RouteProfile.id` + `needsWarning` | polskich nazw profili | `profileLabel`, `profileWarning` |
+
+`sealed` nie jest ozdobą: aplikacja tłumaczy przez `switch` po typie, więc
+**kompilator wyłapuje brakujące tłumaczenie**. Dołożenie powodu w rdzeniu bez
+zdania w aplikacji nie przejdzie `dart analyze`. Przy dwóch językach i ~40
+powodach to jedyna obrona, która nie polega na czyjejś pamięci.
+
+Twardym testem tej granicy jest `packages/moto_core/pubspec.yaml`: sekcja
+`dependencies:` ma zostać **pusta**. Gdyby do rdzenia trafiło `intl`, znaczyłoby
+to, że zdania wróciły.
+
+**Co zostaje w rdzeniu po polsku i dlaczego:**
+
+- Wyjątki, które nigdy nie docierają do użytkownika: `ArgumentError`
+  („Pętla poniżej 10 km nie ma sensu”), `StateError`, `FormatException`
+  z `route_link.dart` i `group_link.dart` — aplikacja woła je wyłącznie przez
+  `tryParse`, więc treść widzi tylko programista. Zostają w języku kodu.
+- `toString()` do logu (`LoopScore`).
+- Treść pliku GPX (`Punkt pośredni`, opis trasy) — to zawartość pliku
+  wymienianego z innymi programami, nie interfejs.
+- Prompt systemowy w `openai_provider.dart` — osobna sprawa: nie jest tekstem
+  UI, tylko instrukcją dla modelu, i musi dostać język użytkownika jako
+  **parametr**, a nie tłumaczenie.
+
+### Mowa nawigacji nie idzie do ARB
+
+Reszta interfejsu — tak; zapowiedzi nawigacji — nie, i to jest decyzja, nie
+przeoczenie. Polszczyzna wymaga rządu przyimka („w prawo w **Kwiatową**”,
+biernik), a ICU, na którym stoi format ARB, nie odmienia rzeczowników.
+Przepisanie szablonów tak, żeby nazwa ulicy została w mianowniku, byłoby
+regresją w podstawowym języku produktu — a ten generator powstał właśnie po to,
+żeby zapowiedzi nie brzmiały jak tłumaczenie dosłowne.
+
+Stąd `ManeuverPhrases` i `HazardPhrases`: interfejsy w `app/lib/src/text/`,
+implementacja per język w Darcie. Dwadzieścia zdań mowy na język kosztuje mniej
+niż utrata tej jakości. Dodanie języka to nowa klasa `*Phrases` **plus** plik
+ARB dla reszty interfejsu.
+
 ## Abstrakcje w Dart (nie omijać!)
 
 Aplikacja nigdy nie woła silnika bezpośrednio. To jest warunek dołożenia
@@ -69,7 +119,7 @@ Implementacje (✓ = zrobione):
 | RoutingProvider | `RemoteGraphHopper` ✓ | wszystkie | 1 |
 | RoutingProvider | `ValhallaRoutingProvider` ✓ (warstwa Dart) | wszystkie | 3 |
 | RoutingProvider | `CompositeRoutingProvider` ✓ (wybór silnika) | wszystkie | 3 |
-| ValhallaActor | `ValhallaFfiActor` ✓ (`dart:ffi`, izolata robocza) | Android (arm64); iOS bez zbudowanego xcframework | 3 |
+| ValhallaActor | `ValhallaFfiActor` ✓ (`dart:ffi`, izolata robocza) | Android (arm64); iOS (arm64, od 16.4) | 3 |
 | CorridorSource | `HttpCorridorSource` ✓ (instancja `/corridors`) | wszystkie | 3 |
 | CorridorSource | `SqliteCorridorSource` ✓ (baza na telefonie) | wszystkie | 3 |
 | AiProvider | `OpenAiCompatibleProvider` ✓ | wszystkie | 4 |
@@ -112,6 +162,30 @@ Strojenie: `priority` działa per krawędź, więc sama preferencja krętości
 nie wystarczy — trzeba ją zestawiać z `distance_influence` (niski = zgoda
 na nadłożenie drogi). W UI dwa suwaki: *agresywność krętości* i
 *akceptowane nadłożenie*.
+
+## Start bez zasięgu
+
+Aplikacja nie ma kont ani logowania, więc jedyną bramką startową było
+`GET {instancja}/instance.json`. Bez odpowiedzi nie powstawał `PlannerModel`,
+a bez niego nie było mapy — także wtedy, gdy kafle, graf Valhalli i baza
+korytarzy leżały już pobrane na telefonie. Cały tryb offline był na miejscu,
+a wejście do niego prowadziło przez sieć.
+
+Dlatego trwały jest **adres i ostatnia udana odpowiedź** (`instance_url`
+i `instance_json` w `SettingsStore`). Przy starcie idzie sonda z własnym,
+krótkim timeoutem (4 s w `_probeTransport`, przy 30 s zwykłego transportu —
+pół minuty jest właściwe dla trasy przez pół kraju, nie dla ekranu
+startowego). Gdy instancja odpowie, zdolności są świeże; gdy nie —
+aplikacja wstaje z zapamiętanego opisu i mówi o tym wprost („· offline”
+przy nazwie instancji). Zapamiętany opis to surowy tekst odpowiedzi,
+a nie własny serializator: wraca przez to samo `InstanceConfig.fromJson`,
+co odpowiedź z sieci.
+
+Powrót na instancję jest ręczny (przycisk przy znaczniku) i przy powrocie
+aplikacji z tła — bez odpytywania w pętli, które w trasie budziłoby radio
+po informację, po którą nikt w tej chwili nie sięga. Gdy odpowiedź jest
+identyczna z zapamiętaną, planer **nie** jest przebudowywany: powstaje raz
+i trzyma ułożone punkty trasy.
 
 ## Routing offline
 
@@ -172,17 +246,31 @@ w polu `difference`, które trafia do UI:
 
 Trzy różnice, których nie wolno zamalować:
 
-- **`curvy_hills` offline nie istnieje.** Valhalla nie zna `average_slope`,
-  a korytarze nie mają wysokości — nie ma czym premiować serpentyn. Stąd
-  `degraded_to: "curvy"` i zdanie w UI.
+- **`curvy_hills` offline nie istnieje.** Valhalla nie zna `average_slope`
+  i nie ma kosztu po nachyleniu dla `motorcycle` (`use_hills` jest tylko
+  rowerowo-pieszy), a korytarze nie mają wysokości — nie ma czym premiować
+  serpentyn. Stąd `degraded_to: "curvy"` i zdanie w UI. Raster wysokości
+  tego **nie** odblokowuje: pozwala policzyć przewyższenia gotowej trasy,
+  ale nie wpływa na wybór drogi. Żeby cofnąć zejście, trzeba kolumny
+  wysokości w bazie korytarzy i kryterium deniwelacji w `CorridorShaper`.
 - **`backroads` działa innym mechanizmem.** GraphHopper karze `road_class`
   per krawędź; Valhalla ma jedno globalne `use_highways`, nieodróżniające
   wojewódzkiej od powiatowej. Trasa będzie mniej boczna.
-- **Przewyższeń i klasy drogi nie ma w odpowiedzi `/route`.** `ascendM`
-  i `majorRoadShare` zostają `null` zamiast zmyślonego zera. `LoopScorer`
-  czyta `null` jako 0%, więc wszystkie warianty offline dostają w tym
-  kryterium tyle samo — ranking między nimi zostaje uczciwy, ale wynik nie
-  jest porównywalny z trasą z instancji.
+- **Przewyższenia liczymy sami, z rastra.** Valhalla nie podaje ich
+  w `/route`, a jej `elevation_interval` i tak wymagałby danych
+  wysokościowych na telefonie — więc region niesie własny raster
+  (`scripts/elevation_index.py`), a `ValhallaRoutingProvider` próbkuje go
+  po gotowej geometrii. Oczko 9″ (~280 m) wobec pełnego SRTM na instancji:
+  liczba jest **przybliżona**, a nie zmyślona, i ekran „Routing bez
+  zasięgu” mówi to wprost. Bez pobranego rastra `ascendM` zostaje `null`.
+- **Udział dróg głównych jest liczony węziej.** Online to `road_class`
+  per krawędź, czyli `{motorway, trunk, primary}`. Offline zostaje flaga
+  `highway` manewru, ważona jego długością — obejmuje autostrady
+  i ekspresówki, ale **nie drogi krajowe**. Klasy drogi w `/route` nie ma
+  (jest w `/trace_attributes`, którego przez FFI nie wystawiamy: nowy symbol
+  to rebuild obu bibliotek i drugie pełne zapytanie na każdy z 16 wariantów
+  pętli). Liczba jest więc porównywalna między trasami offline, a nie
+  z trasą z instancji. Gdy silnik flagi w ogóle nie podał — `null`, nie zero.
 
 Suwaki: Valhalla nie ma odpowiednika `distance_influence`. „Agresywność
 krętości” podnosi pokrętła do potęgi gamma **oraz** zagęszcza korytarze
@@ -232,7 +320,9 @@ padłoby „no such module: rtree” na czyimś telefonie, w terenie.
 Wbudowany `algorithm=round_trip` traktujemy jako fallback. Właściwy
 algorytm:
 
-1. `R = D / (2π) × k`, gdzie `k ≈ 0.65` (do kalibracji empirycznej)
+1. `R = D / (2π) × k`, gdzie `k ≈ 0.65` — nadal wartość zgadnięta, ale
+   mierzalna: `packages/moto_core/tool/calibrate_loop.dart` liczy medianę
+   i p90 odchyłki od zadanego dystansu dla siatki `k` na żywej instancji
 2. 4–6 punktów na okręgu, losowy offset kąta startowego
 3. **snap wg wybranego trybu** (`LoopAnchors`) w promieniu 15 km
 4. routing przez punkty profilem `curvy`
@@ -729,9 +819,10 @@ w środowisku open source.
 | 0 | Pipeline danych, docker-compose, CI, licencje, CONTRIBUTING | **gotowe** |
 | 1 | Mapa + waypointy + routing zdalny + 5 profili + eksport GPX | **gotowe** (kafle → faza 2) |
 | 2 | Nawigacja, TTS PL, offline PMTiles, mapa krętości | **gotowe** — nawigacja, TTS, kafle, mapa krętości, pobieranie regionów z wznawianiem |
-| 3 | Generator pętli, offline routing | **gotowe** — generator wpięty w UI (trzy warianty); korytarze **na urządzeniu**; cała warstwa Dart; `libvalhalla_ffi.so` z Valhalli ze źródeł (submoduł, arm64, 7,0 MB po strippingu) i `ValhallaFfiActor` w izolacie roboczej; kafle routingu w `build-data.sh`. **Nie uruchomione na fizycznym urządzeniu**, iOS bez zbudowanego xcframework |
+| 3 | Generator pętli, offline routing | **gotowe** — generator wpięty w UI (trzy warianty); korytarze **na urządzeniu**; cała warstwa Dart; `libvalhalla_ffi.so` z Valhalli ze źródeł (submoduł, arm64, 7,0 MB po strippingu) i `ValhallaFfiActor` w izolacie roboczej; kafle routingu w `build-data.sh`; na iOS `valhalla_ffi.xcframework` zbudowany i wlinkowany w aplikację (binarka Runnera 8,9 MB, cztery symbole na miejscu) — **kosztem progu iOS 16.4**, bo poniżej 16.3 Apple nie daje `std::to_chars`, którego wymaga `std::format` z Valhalli. **Nie uruchomione na fizycznym urządzeniu** |
 | 4 | Warstwa AI, udostępnianie tras linkiem | **gotowe** — planowanie zdaniem (`/ai` + `/poi`), link z planem, otwieranie linku z systemu |
 | 5 | Jazda w grupie, start prac nad iOS | **gotowe** — grupa po MQTT (ekran, znaczniki na obu mapach, alerty głosem, zaproszenie linkiem i kodem QR ze skanerem), pozycja przy zgaszonym ekranie na obu platformach; iOS ma komplet kanałów platformowych i buduje się w CI. **Nie sprawdzone na fizycznych urządzeniach** |
+| 6 | Braki w danych trasy | **gotowe** — przewyższenia offline z własnego rastra (`elevation_index.py`, ~0,8 MB na województwo, oczko 9″), udział dróg głównych offline z flagi `highway` manewrów, geokoder z numerami domów (za flagą) i odpornością na literówki, harness kalibracji `k` dla generatora pętli. **Sam pomiar `k` jeszcze nie wykonany** — wymaga żywej instancji |
 
 Generator pętli powstał wcześniej, niż zakładała kolejność faz: jest czystą
 logiką, więc dało się go napisać i przetestować razem z rdzeniem, bez

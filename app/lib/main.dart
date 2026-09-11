@@ -8,10 +8,16 @@ import 'package:moto_core/moto_core.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'src/data/corridor_sources.dart';
+import 'src/data/route_library_store.dart';
+import 'src/data/track_store.dart';
+import 'src/planner/explorer_layer.dart';
+import 'src/track/track_recording_controller.dart';
 import 'src/data/hazards_client.dart';
 import 'src/data/http_transport_impl.dart';
 import 'src/data/incoming_links.dart';
+import 'src/data/instance_compatibility.dart';
 import 'src/data/instance_config.dart';
+import 'src/text/pl_phrases.dart';
 import 'src/data/profile_assets.dart';
 import 'src/data/region_store.dart';
 import 'src/data/regions_client.dart';
@@ -22,10 +28,12 @@ import 'src/group/group_page.dart';
 import 'src/group/group_scanner_page.dart';
 import 'src/group/mqtt_group_transport.dart';
 import 'src/map/map_style.dart';
+import 'src/map/map_tile_cache.dart';
 import 'src/navigation/position_source.dart';
 import 'src/navigation/tts_speaker.dart';
 import 'src/planner/planner_model.dart';
 import 'src/planner/planner_page.dart';
+import 'src/planner/poi_layer.dart';
 import 'src/routing/valhalla_ffi_actor.dart';
 import 'src/settings/ai_page.dart';
 import 'src/settings/appearance_page.dart';
@@ -36,6 +44,7 @@ import 'src/ui/ui.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await MapTileCache.init();
   final settings = await SettingsStore.open();
   runApp(MotoRouterApp(settings: settings));
 }
@@ -57,8 +66,16 @@ class MotoRouterApp extends StatefulWidget {
   State<MotoRouterApp> createState() => _MotoRouterAppState();
 }
 
-class _MotoRouterAppState extends State<MotoRouterApp> {
+class _MotoRouterAppState extends State<MotoRouterApp>
+    with WidgetsBindingObserver {
   final HttpClientTransport _transport = HttpClientTransport();
+
+  /// Transport do sond, czyli do zapytań stojących **przed** pierwszym
+  /// ekranem: `instance.json` i kategorie POI. Osobny wyłącznie dla timeoutu —
+  /// trzydzieści sekund jest właściwe dla trasy przez pół kraju, ale na starcie
+  /// znaczy pół minuty pustego ekranu w miejscu bez zasięgu.
+  final HttpClientTransport _probeTransport =
+      HttpClientTransport(timeout: const Duration(seconds: 4));
   late final HazardsClient _hazards = HazardsClient(transport: _transport);
   late final RegionsClient _regionsClient = RegionsClient(transport: _transport);
 
@@ -76,6 +93,12 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
   /// **jednego** pliku kafli — zmiana regionu znaczy nowego aktora.
   ValhallaFfiActor? _actor;
   String? _actorGraphPath;
+
+  /// Raster wysokości wpięty w aktualny silnik offline. Trzymany osobno,
+  /// bo użytkownik może dociągnąć sam raster do regionu, którego kafle
+  /// routingu już ma — a wtedy silnik trzeba przebudować mimo tych samych
+  /// kafli.
+  String? _actorElevationPath;
 
   /// Czy ta wersja aplikacji w ogóle ma bibliotekę natywną. Liczone raz:
   /// to nie zmienia się w trakcie życia procesu, a odpowiedź jest inna
@@ -101,6 +124,7 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
   /// przełącznik w planerze wtedy w ogóle się nie pojawia, zamiast
   /// włączać pustą warstwę.
   MapStyle? _curvyStyle;
+  ElevationSource? _elevationSource;
   bool _loadingProfiles = false;
 
   /// Czy trwa odtwarzanie zapamiętanej instancji przy starcie. Osobno od
@@ -112,6 +136,18 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
   /// instancji. `null`, gdy nikt nie próbował albo się udało.
   String? _restoreError;
 
+  /// Czy pracujemy na **zapamiętanym** opisie instancji.
+  ///
+  /// To nie jest „brak sieci" — tego nie sprawdzamy i sprawdzać nie chcemy.
+  /// To znaczy tyle: instancja nie odpowiedziała, więc zdolności znamy z
+  /// ostatniego razu, a trasy policzy telefon. Użytkownik musi to widzieć,
+  /// bo od tego zależy, czego może się po aplikacji spodziewać.
+  bool _offline = false;
+
+  /// Trwa próba powrotu na instancję. Strażnik przed dwiema równoległymi
+  /// sondami: przycisk i powrót z tła potrafią trafić w tę samą chwilę.
+  bool _reconnecting = false;
+
   /// Warstwa ostrzeżeń. Pusta, dopóki się nie wczyta albo gdy instancja
   /// jej nie ma — planowanie działa tak samo, po prostu bez fotoradarów.
   List<Hazard> _hazardList = const [];
@@ -119,6 +155,12 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
   /// Kategorie POI, które ta instancja faktycznie ma. Model wybiera z nich,
   /// zamiast wymyślać własne — wtedy filtr w bazie nie zwraca pustki.
   List<String> _poiCategories = const [];
+
+  RouteLibraryStore? _routeLibrary;
+  TrackStore? _trackStore;
+  ExplorerLayerController? _explorerLayer;
+  TrackRecordingController? _trackRecording;
+  PoiLayerController? _poiLayer;
 
   /// Linki idą jednym strumieniem — i ten z uruchomienia, i te dochodzące
   /// w trakcie. Planer nie musi wiedzieć, którędy trasa przyszła.
@@ -141,7 +183,10 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_openRegionStore());
+    unawaited(_openRouteLibrary());
+    unawaited(_openTrackStore());
     _linkSub = widget.incomingLinks.links().listen(_onLink);
     unawaited(_takeInitialLink());
     if (_restoring) unawaited(_restoreInstance());
@@ -180,12 +225,28 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
     });
   }
 
+  /// Powrót z tła to najtańszy moment na sprawdzenie, czy zasięg wrócił:
+  /// użytkownik i tak właśnie patrzy na ekran, a radio już nie śpi. Dlatego
+  /// nie ma tu żadnego odpytywania w pętli — w trasie kosztowałoby baterię
+  /// za informację, po którą nikt w tej chwili nie sięga.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _offline) {
+      unawaited(_reconnect());
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _linkSub?.cancel();
     unawaited(_links.close());
     _transport.close();
+    _probeTransport.close();
     _planner?.dispose();
+    _poiLayer?.dispose();
+    _trackRecording?.dispose();
+    _explorerLayer?.dispose();
     _group?.dispose();
     unawaited(_groupTransport?.close());
     _corridorSource.close();
@@ -197,6 +258,43 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
   /// Sklep regionów siedzi w katalogu wsparcia aplikacji, a nie w cache:
   /// system czyści cache, kiedy zabraknie miejsca, a 2 GB kafli pobranych
   /// przed wyjazdem mają przeżyć do wyjazdu.
+  Future<void> _openRouteLibrary() async {
+    try {
+      final store = await RouteLibraryStore.open();
+      if (!mounted) return;
+      setState(() => _routeLibrary = store);
+    } on Object catch (_) {
+      // Brak biblioteki nie blokuje planowania.
+    }
+  }
+
+  Future<void> _openTrackStore() async {
+    try {
+      final store = await TrackStore.open();
+      final explorer = ExplorerLayerController(store: store);
+      await explorer.reload();
+      final recording = TrackRecordingController(
+        store: store,
+        positions: const LocationManagerPositionSource(),
+        backgroundLocation: const PlatformBackgroundLocation(),
+        keepBackgroundActive: () => _group != null,
+        onTrackSaved: () => explorer.onStoreChanged(),
+      );
+      if (!mounted) {
+        recording.dispose();
+        explorer.dispose();
+        return;
+      }
+      setState(() {
+        _trackStore = store;
+        _explorerLayer = explorer;
+        _trackRecording = recording;
+      });
+    } on Object catch (_) {
+      // Brak magazynu nagrań nie blokuje planowania.
+    }
+  }
+
   Future<void> _openRegionStore() async {
     try {
       final base = await getApplicationSupportDirectory();
@@ -210,7 +308,10 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
       final instance = _instance;
       _refreshCorridors(instance);
       unawaited(_refreshOfflineEngine());
-      if (instance != null) unawaited(_loadTiles(instance));
+      // Bez warunku na instancję: pobrany region ma się pokazać także wtedy,
+      // gdy sonda startowa jeszcze trwa albo się nie udała.
+      unawaited(_loadTiles(instance));
+      unawaited(_loadCurvyTiles(instance));
     } on Object catch (_) {
       // Brak dostępu do katalogu = brak trybu offline. Reszta działa.
     }
@@ -223,25 +324,34 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
   /// i „Używaj tej instancji", zanim dało się cokolwiek zaplanować. Na
   /// postoju, w rękawicy, to dwa dotknięcia za dużo.
   ///
-  /// Zdolności i tak trzeba pobrać od nowa: instancja mogła w międzyczasie
-  /// dostać nowe dane albo stracić którąś warstwę. Odtwarzamy więc adres,
-  /// a nie zapamiętaną odpowiedź.
+  /// Zdolności próbujemy pobrać od nowa: instancja mogła w międzyczasie
+  /// dostać nowe dane albo stracić którąś warstwę. Ale kiedy nie odpowiada,
+  /// wchodzimy na **zapamiętany** opis, zamiast odsyłać na ekran adresu.
+  ///
+  /// Bez tego cały tryb offline był nieosiągalny: kafle, graf Valhalli i baza
+  /// korytarzy leżały pobrane na telefonie, a wejście do nich prowadziło przez
+  /// jedno zapytanie HTTP. Motocyklista pobiera region **przed** wyjazdem
+  /// właśnie dlatego, że tam, gdzie jedzie, zasięgu nie ma.
   Future<void> _restoreInstance() async {
     final saved = widget.settings.instanceUrl;
     if (saved == null) return;
     try {
-      final reply = await _transport
-          .get(saved.replace(path: '${saved.path}/instance.json'));
-      if (!reply.ok) throw StateError('HTTP ${reply.statusCode}');
-      final config = InstanceConfig.fromJson(saved, reply.body);
+      final config = await _probeInstance(saved);
       if (!mounted) return;
       setState(() => _restoring = false);
       await _useInstance(config);
     } on Object catch (e) {
-      // Instancja bywa wyłączona albo poza zasięgiem. Wtedy ekran instancji
-      // — ale z powodem, a nie w milczeniu, bo w milczeniu wygląda to
-      // dokładnie jak pierwsze uruchomienie.
       if (!mounted) return;
+      final cached = _cachedInstance(saved);
+      if (cached != null) {
+        setState(() => _restoring = false);
+        await _useInstance(cached, offline: true);
+        return;
+      }
+      // Nie ma czego odtworzyć: albo pierwsze uruchomienie skończyło się
+      // na wpisaniu adresu, albo zapis jest uszkodzony. Wtedy ekran
+      // instancji — ale z powodem, a nie w milczeniu, bo w milczeniu
+      // wygląda to dokładnie jak pierwsze uruchomienie.
       setState(() {
         _restoring = false;
         _restoreError = 'Nie udało się połączyć z zapamiętaną instancją: $e';
@@ -249,18 +359,52 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
     }
   }
 
-  Future<void> _useInstance(InstanceConfig config) async {
+  /// Sonda `instance.json`. Rzuca, gdy instancja nie odpowiada — obsługa
+  /// tego wyjątku jest tym, co odróżnia start online od startu bez zasięgu.
+  Future<InstanceConfig> _probeInstance(Uri baseUrl) async {
+    final reply = await _probeTransport
+        .get(baseUrl.replace(path: '${baseUrl.path}/instance.json'));
+    if (!reply.ok) throw StateError('HTTP ${reply.statusCode}');
+    return InstanceConfig.fromJson(baseUrl, reply.body);
+  }
+
+  /// Zapamiętany opis instancji, o ile jest i daje się sparsować.
+  /// Uszkodzony zapis traktujemy jak jego brak — start ma się udać albo
+  /// uczciwie skończyć na ekranie adresu, nigdy wywalić.
+  InstanceConfig? _cachedInstance(Uri baseUrl) {
+    final snapshot = widget.settings.instanceSnapshot;
+    if (snapshot == null) return null;
+    try {
+      return InstanceConfig.fromJson(baseUrl, snapshot);
+    } on Object catch (_) {
+      return null;
+    }
+  }
+
+  /// [offline] mówi, że [config] pochodzi z pamięci, a nie z odpowiedzi
+  /// serwera. Poza znacznikiem na ekranie nic się przez to nie zmienia:
+  /// planer składa się tak samo, a warstwy sieciowe padają po cichu.
+  Future<void> _useInstance(
+    InstanceConfig config, {
+    bool offline = false,
+  }) async {
     setState(() => _loadingProfiles = true);
     final profiles = await const ProfileAssets().load(only: config.profileIds);
-    await widget.settings.setInstanceUrl(config.baseUrl);
+    // Adres i opis zapisujemy razem: to z tej pary wstaje aplikacja bez
+    // zasięgu. Opis odtworzony z pamięci wraca tu ze swoim własnym `raw`,
+    // więc ponowny zapis jest tożsamościowy.
+    await widget.settings.rememberInstance(config.baseUrl, config.raw);
     // Kategorie POI muszą być **przed** zbudowaniem planera: model dostaje
     // je w prompcie, a planer trzyma go od chwili powstania.
     final categories = await _loadPoiCategories(config);
     if (!mounted) return;
     // Przed zbudowaniem planera: model dostaje zrodlo raz i trzyma je do konca.
     _refreshCorridors(config);
+    _poiLayer?.dispose();
+    _poiLayer = _poiLayerFor(config);
     setState(() {
       _instance = config;
+      _offline = offline;
       _mapStyle = null;
       _curvyStyle = null;
       _planner?.dispose();
@@ -272,6 +416,7 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
         corridors: _corridorSource,
         places: _places(config),
         tripPlanner: _tripPlanner(config, profiles),
+        aiBlockReason: _aiBlockReason(config),
         tuning: ProfileTuning(
           curviness: widget.settings.curviness,
           detourTolerance: widget.settings.detourTolerance,
@@ -283,8 +428,64 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
     _hazards.clear();
     unawaited(_loadTiles(config));
     unawaited(_loadCurvyTiles(config));
-    unawaited(_loadHazards(config));
-    unawaited(_loadRegionCatalog(config));
+    // Ostrzeżenia i katalog regionów są wyłącznie z sieci. Przy starcie
+    // z pamięci nie ma ich skąd wziąć, a samo pytanie to tylko zajęte
+    // gniazdo i obudzone radio. Wejdą przy powrocie na instancję.
+    if (!offline) {
+      unawaited(_loadHazards(config));
+      unawaited(_loadRegionCatalog(config));
+    }
+  }
+
+  /// Wejście na zapamiętany opis z ekranu instancji. `null`, gdy nie ma czego
+  /// odtworzyć — przycisk pojawia się tylko wtedy, gdy naprawdę jest dokąd
+  /// wrócić.
+  ///
+  /// Bez tego ekran instancji był bez zasięgu ślepą uliczką: wejście w niego
+  /// z menu planera zeruje `_instance`, a wyjście prowadziło wyłącznie przez
+  /// udaną odpowiedź serwera.
+  VoidCallback? get _useCachedInstance {
+    final saved = widget.settings.instanceUrl;
+    if (saved == null) return null;
+    final cached = _cachedInstance(saved);
+    if (cached == null) return null;
+    return () => unawaited(_useInstance(cached, offline: true));
+  }
+
+  /// Powrót na instancję po starcie z pamięci.
+  ///
+  /// Kiedy opis jest ten sam, co zapamiętany, **nie** przebudowujemy planera:
+  /// [_useInstance] go `dispose()`uje, a to skasowałoby ułożone punkty trasy.
+  /// Nagrodą za powrót jest wtedy sam routing z instancji (kompozyt pyta ją
+  /// pierwszą) plus warstwy sieciowe. Przebudowa należy się dopiero wtedy,
+  /// gdy instancja odpowiedziała czymś innym niż ostatnio — bo wtedy zmieniły
+  /// się zdolności, z których planer powstał.
+  Future<void> _reconnect() async {
+    final config = _instance;
+    if (config == null || _reconnecting) return;
+    setState(() => _reconnecting = true);
+    try {
+      final fresh = await _probeInstance(config.baseUrl);
+      if (!mounted) return;
+      if (fresh.raw != config.raw) {
+        setState(() => _reconnecting = false);
+        await _useInstance(fresh);
+        return;
+      }
+      setState(() {
+        _offline = false;
+        _reconnecting = false;
+      });
+      unawaited(_loadTiles(fresh));
+      unawaited(_loadCurvyTiles(fresh));
+      unawaited(_loadHazards(fresh));
+      unawaited(_loadRegionCatalog(fresh));
+    } on Object catch (_) {
+      // Nadal poza zasięgiem. Znacznik zostaje tam, gdzie był — komunikat
+      // o nieudanej próbie powrotu nie niesie nic ponad to, co użytkownik
+      // już widzi.
+      if (mounted) setState(() => _reconnecting = false);
+    }
   }
 
   Future<void> _loadRegionCatalog(InstanceConfig config) async {
@@ -307,13 +508,20 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
   /// Kafle wczytujemy po starcie planera. Gdyby instancja ich nie miała
   /// albo plik był niedostępny, planowanie i tak działa — mapa jest wtedy
   /// bez tła, ale trasa rysuje się normalnie.
-  Future<void> _loadTiles(InstanceConfig config) async {
+  ///
+  /// [config] bywa `null`: sklep regionów otwiera się niezależnie od tego,
+  /// czy i kiedy instancja odpowiedziała, a pobrany plik nie potrzebuje jej
+  /// pozwolenia, żeby się wyświetlić.
+  Future<void> _loadTiles(InstanceConfig? config) async {
     // Pobrany region wygrywa z instancją: po to został pobrany. Ten sam
     // PmTilesVectorTileProvider czyta plik i adres HTTP, więc offline to
     // podmiana źródła, a nie druga implementacja warstwy.
     final local = _localFile(RegionKind.tiles);
-    final tiles = local ?? config.endpointUri('tiles')?.toString();
-    if (tiles == null || (local == null && !config.can('tiles'))) return;
+    final remote = config != null && config.can('tiles')
+        ? config.endpointUri('tiles')?.toString()
+        : null;
+    final tiles = local ?? remote;
+    if (tiles == null) return;
     try {
       final style = await MapStyle.load(tiles);
       if (!mounted) return;
@@ -326,10 +534,13 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
   /// Kafle „mapy krętości”. Powstają w osobnym kroku pipeline'u i wymagają
   /// tippecanoe, więc instancja z pełną mapą wcale nie musi ich mieć —
   /// stąd osobna zdolność `curvy_map`, a nie założenie z kodu.
-  Future<void> _loadCurvyTiles(InstanceConfig config) async {
+  Future<void> _loadCurvyTiles(InstanceConfig? config) async {
     final local = _localFile(RegionKind.curvy);
-    final tiles = local ?? config.endpointUri('curvy')?.toString();
-    if (tiles == null || (local == null && !config.can('curvy_map'))) return;
+    final remote = config != null && config.can('curvy_map')
+        ? config.endpointUri('curvy')?.toString()
+        : null;
+    final tiles = local ?? remote;
+    if (tiles == null) return;
     try {
       final style = await MapStyle.loadCurvy(tiles);
       if (!mounted) return;
@@ -393,16 +604,16 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
 
   /// Kategorie POI z instancji (`/poi/categories`).
   ///
-  /// Pytamy tylko wtedy, gdy warstwa AI jest włączona: to jedno zapytanie
-  /// więcej przy każdym starcie, a bez AI nikt z tej listy nie korzysta.
-  /// Awaria jest cicha — bez podpowiedzi model poda swoje kategorie,
-  /// a baza i tak odsieje te, których nie zna.
+  /// Używane przez warstwę mapy i opcjonalne planowanie zdaniem. Awaria
+  /// jest cicha — aplikacja ma wtedy domyślny zestaw kategorii.
   Future<List<String>> _loadPoiCategories(InstanceConfig config) async {
-    if (!widget.settings.aiEnabled || !config.can('poi')) return const [];
+    if (!config.can('poi')) return const [];
     final endpoint = config.endpointUri('poi');
     if (endpoint == null) return const [];
     try {
-      final reply = await _transport.get(
+      // Sondą, nie zwykłym transportem: to zapytanie stoi przed pierwszym
+      // ekranem, więc jego timeout jest czasem oczekiwania na aplikację.
+      final reply = await _probeTransport.get(
         endpoint.replace(path: '${endpoint.path}/categories'),
       );
       if (!reply.ok) return const [];
@@ -528,6 +739,7 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
         builder: (context, setPageState) => GroupPage(
           controller: controller,
           invite: invite,
+          privacyModel: instance.privacyModel,
           label: widget.settings.riderLabel,
           onLabel: (label) async {
             await widget.settings.setRiderLabel(label);
@@ -614,10 +826,36 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
       widget.settings.aiBaseUrl ??
       (config.can('ai') ? config.endpointUri('ai') : null);
 
+  /// Powód, dla którego planowanie zdaniem jest niedostępne mimo połączenia
+  /// z instancją — dziś głównie rozjazd wersji API.
+  String? _aiBlockReason(InstanceConfig config) => switch (
+        InstanceCompatibility(config).status) {
+    ApiCompatibility.serverTooOld => PlStatusPhrases.instanceOlderThanApp,
+    ApiCompatibility.appTooOld => PlStatusPhrases.appOlderThanInstance,
+    ApiCompatibility.compatible => null,
+  };
+
+  PoiSource? _poiSource(InstanceConfig config) {
+    if (!config.can('poi')) return null;
+    final endpoint = config.endpointUri('poi');
+    if (endpoint == null) return null;
+    return HttpPoiSource(endpoint: endpoint, transport: _transport);
+  }
+
+  PoiLayerController? _poiLayerFor(InstanceConfig config) {
+    final source = _poiSource(config);
+    if (source == null) return null;
+    return PoiLayerController(
+      source: source,
+      enabledCategories: widget.settings.poiMapCategories,
+    );
+  }
+
   /// Planer „zdaniem”. `null`, gdy warstwa AI jest wyłączona, nie ma
   /// endpointu albo instancja nie ma bazy POI — bez współrzędnych z OSM
   /// nie ma z czego układać trasy, a model ich nie dostarczy.
   TripPlanner? _tripPlanner(InstanceConfig config, List<RouteProfile> profiles) {
+    if (!InstanceCompatibility(config).isCompatible) return null;
     if (!widget.settings.aiEnabled) return null;
     final endpoint = _aiEndpoint(config);
     if (endpoint == null) return null;
@@ -633,7 +871,7 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
         knownProfiles: [for (final p in profiles) p.id],
         knownCategories: _poiCategories,
       ),
-      poi: HttpPoiSource(endpoint: poiEndpoint, transport: _transport),
+      poi: _poiSource(config)!,
       routing: _routing(config),
       profiles: profiles,
       geocoder: _geocoder(config),
@@ -659,6 +897,7 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
             r.name,
         ],
         hasCorridors: _corridorSource.isLocal,
+        hasElevation: _localFile(RegionKind.elevation) != null,
         onModeChanged: (mode) async {
           await widget.settings.setRoutingMode(mode);
           if (mounted) setState(() {});
@@ -685,6 +924,7 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
         profileId: previous.profile.id,
         corridors: _corridorSource,
         tripPlanner: _tripPlanner(instance, previous.profiles),
+        aiBlockReason: _aiBlockReason(instance),
         tuning: ProfileTuning(
           curviness: widget.settings.curviness,
           detourTolerance: widget.settings.detourTolerance,
@@ -757,6 +997,8 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
       unawaited(_loadTiles(instance));
       unawaited(_loadCurvyTiles(instance));
     }
+    _elevationSource =
+        await _loadElevation(_localFile(RegionKind.elevation));
     // Poza samym przelaczeniem regionu doszlo tez pobieranie: uzytkownik
     // mogl dociagnac baze korytarzy do regionu, ktory juz byl aktywny.
     _refreshCorridors(instance);
@@ -783,13 +1025,20 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
       if (mounted) setState(() {});
       return;
     }
-    if (path == _actorGraphPath && (_actor?.ready ?? false)) return;
+    final elevationPath = _localFile(RegionKind.elevation);
+    if (path == _actorGraphPath &&
+        elevationPath == _actorElevationPath &&
+        (_actor?.ready ?? false)) {
+      return;
+    }
 
     _stopOfflineEngine();
     try {
       final config = await const ValhallaConfig().forTiles(path);
       final actor = await ValhallaFfiActor.start(configJson: config);
       final profiles = await const ProfileAssets().loadOffline();
+      final elevation = await _loadElevation(elevationPath);
+      _elevationSource = elevation;
       if (!mounted) {
         actor.dispose();
         return;
@@ -797,12 +1046,16 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
       setState(() {
         _actor = actor;
         _actorGraphPath = path;
+        _actorElevationPath = elevationPath;
         _offlineRouting = ValhallaRoutingProvider(
           actor: actor,
           offlineProfiles: profiles,
           // Ksztaltowanie krętością bierze **zmienne** źródło korytarzy:
           // dociągnięta baza ma działać bez restartu silnika.
           shaper: CorridorRouteShaper(source: _corridorSource),
+          // Bez rastra trasa liczy się tak samo, tylko bez przewyższeń -
+          // ekran „Routing bez zasięgu" mówi o tym wprost.
+          elevation: elevation,
         );
       });
     } on Object catch (_) {
@@ -811,10 +1064,27 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
     }
   }
 
+  /// Raster wysokości z pobranego pliku. `null` zamiast wyjątku: przerwane
+  /// pobieranie albo plik z innej wersji formatu mają odebrać przewyższenia,
+  /// a nie routing offline.
+  ///
+  /// Czytany w całość, bo [ElevationSource.at] jest synchroniczne —
+  /// generator pętli próbkuje setki punktów i nie ma na czym czekać.
+  /// Raster województwa waży poniżej megabajta.
+  Future<ElevationSource?> _loadElevation(String? path) async {
+    if (path == null) return null;
+    try {
+      return RasterElevationSource.parse(await File(path).readAsBytes());
+    } on Object catch (_) {
+      return null;
+    }
+  }
+
   void _stopOfflineEngine() {
     _actor?.dispose();
     _actor = null;
     _actorGraphPath = null;
+    _actorElevationPath = null;
     _offlineRouting = null;
   }
 
@@ -833,17 +1103,37 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
       darkTheme: motoTheme(_palette, Brightness.dark),
       themeMode: _themeMode,
       home: _loadingProfiles || _restoring
-          ? const Scaffold(body: Center(child: CircularProgressIndicator()))
+          // Podpis, bo to są sekundy, w których nic się nie rusza, a goły
+          // wskaźnik na pustym ekranie wygląda jak zawieszenie aplikacji.
+          ? Scaffold(
+              body: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const CircularProgressIndicator(),
+                    const SizedBox(height: MotoSpace.md),
+                    Text(
+                      _restoring ? 'Łączę z instancją…' : 'Wczytuję profile…',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+            )
           : (instance == null || planner == null)
               ? InstancePage(
                   transport: _transport,
                   initialUrl: widget.settings.instanceUrl,
                   note: _restoreError,
                   onConnected: _useInstance,
+                  onUseCached: _useCachedInstance,
                 )
               : PlannerPage(
                   model: planner,
                   instance: instance,
+                  offline: _offline,
+                  reconnecting: _reconnecting,
+                  onReconnect: _offline ? () => unawaited(_reconnect()) : null,
                   incomingLinks: _links.stream,
                   mapStyle: _mapStyle,
                   curvyStyle: _curvyStyle,
@@ -872,6 +1162,36 @@ class _MotoRouterAppState extends State<MotoRouterApp> {
                   onOpenGroup: instance.groupBrokerUri() == null
                       ? null
                       : _openGroup,
+                  elevation: _elevationSource,
+                  routeLibrary: _routeLibrary,
+                  trackStore: _trackStore,
+                  explorerLayer: _explorerLayer,
+                  explorerMap: widget.settings.explorerMap,
+                  onExplorerMap: (on) async {
+                    await widget.settings.setExplorerMap(on);
+                    if (on) unawaited(_explorerLayer?.reload());
+                    if (mounted) setState(() {});
+                  },
+                  trackRecording: _trackRecording,
+                  poiLayer: _poiLayer,
+                  poiCategories: _poiCategories,
+                  poiMap: widget.settings.poiMap,
+                  fuelRangeKm: widget.settings.fuelRangeKm,
+                  onFuelRangeKm: (km) async {
+                    await widget.settings.setFuelRangeKm(km);
+                    if (mounted) setState(() {});
+                  },
+                  onPoiMap: _poiLayer == null
+                      ? null
+                      : (on) async {
+                          await widget.settings.setPoiMap(on);
+                          if (!on) _poiLayer?.clear();
+                          if (mounted) setState(() {});
+                        },
+                  onPoiCategories: (categories) async {
+                    await widget.settings.setPoiMapCategories(categories);
+                    _poiLayer?.setCategories(categories);
+                  },
                 ),
     );
   }

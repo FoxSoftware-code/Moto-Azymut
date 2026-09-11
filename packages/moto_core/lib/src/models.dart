@@ -1,4 +1,6 @@
 import 'geo.dart';
+import 'routing/route_details.dart';
+import 'routing/routing_reason.dart';
 
 /// Punkt trasy wskazany przez użytkownika.
 class Waypoint {
@@ -73,10 +75,23 @@ class RouteSource {
   /// innego (`curvy_hills` → `curvy`). `null`, gdy policzono żądanym.
   final String? degradedFrom;
 
-  /// Zdanie do UI o okolicznościach, np. „instancja nieosiągalna”.
-  final String? note;
+  /// Okoliczności, w jakich policzono trasę — **jako wartość, nie zdanie**.
+  /// Zdanie składa aplikacja; patrz [RouteNote].
+  final RouteNote? note;
 
   bool get usedCorridors => corridorNames.isNotEmpty;
+}
+
+/// Dlaczego trasę policzył inny silnik, niż wybrał użytkownik.
+///
+/// Cicha zamiana silnika jest zakazana: kto wybrał „licz na telefonie”, ma
+/// prawo wiedzieć, że tym razem policzyła instancja — i odwrotnie.
+enum RouteNote {
+  /// Tryb „na telefonie”, ale trasa wyszła poza pobrany graf.
+  outOfGraphUsedInstance,
+
+  /// Tryb automatyczny, instancja nieosiągalna — policzył telefon.
+  instanceUnreachableUsedPhone,
 }
 
 class Route {
@@ -91,6 +106,7 @@ class Route {
     this.description,
     this.majorRoadShare,
     this.source,
+    this.details,
   });
 
   final List<LatLng> points;
@@ -118,6 +134,36 @@ class Route {
   /// UI. Bez niego trasa offline byłaby nieodróżnialna od tej z instancji,
   /// a nie jest — patrz [RouteSource].
   final RouteSource? source;
+
+  /// Nawierzchnia i limity prędkości z odpowiedzi silnika.
+  final RouteDetails? details;
+
+  /// Kopia z podmienionymi polami.
+  ///
+  /// Istnieje dla jednego przypadku: przewyższeń policzonych **po**
+  /// sparsowaniu odpowiedzi silnika (`ValhallaRoutingProvider` próbkuje
+  /// raster wysokości po gotowej geometrii). Parser odpowiedzi ma mówić
+  /// prawdę o tym, co przyszło z silnika, i nic więcej — stąd doklejanie
+  /// obok niego, a nie parametr wpuszczony do środka.
+  Route copyWith({
+    double? ascendM,
+    double? descendM,
+    String? description,
+    double? majorRoadShare,
+  }) =>
+      Route(
+        points: points,
+        distanceM: distanceM,
+        durationS: durationS,
+        instructions: instructions,
+        ascendM: ascendM ?? this.ascendM,
+        descendM: descendM ?? this.descendM,
+        profileId: profileId,
+        description: description ?? this.description,
+        majorRoadShare: majorRoadShare ?? this.majorRoadShare,
+        source: source,
+        details: details,
+      );
 
   BBox get bounds => BBox.of(points);
 
@@ -209,15 +255,30 @@ class TripIntent {
 
 /// Błędy, które UI musi umieć pokazać po ludzku. Cichy null jest zakazany —
 /// „trasa przecina granicę regionu” to komunikat, nie brak wyniku.
+///
+/// Niesie **dwa** opisy problemu i mylenie ich boli:
+/// - [kind] jest kategorią *behawioralną*. Po niej podejmowane są decyzje
+///   w kodzie: `CompositeRoutingProvider` przepuszcza dalej wszystko poza
+///   [RoutingErrorKind.network], a `PlannerModel` po
+///   [RoutingErrorKind.noConnection] próbuje wbudowanego `round_trip`.
+/// - [reason] jest powodem *do pokazania*. Aplikacja robi po nim wyczerpujący
+///   `switch` i składa zdanie w języku użytkownika.
+///
+/// Zdania tu nie ma i nie będzie — patrz [RoutingReason].
 class RoutingException implements Exception {
-  RoutingException(this.kind, this.message, {this.details});
+  RoutingException(this.kind, this.reason, {this.details});
 
   final RoutingErrorKind kind;
-  final String message;
+  final RoutingReason reason;
+
+  /// Surowe dane do diagnostyki: odpowiedź silnika, wyjątek transportu.
+  /// Nigdy nie trafia przed oczy użytkownika.
   final Object? details;
 
+  /// **Techniczne, do logu.** Nie pokazuj tego użytkownikowi — nazwa typu
+  /// powodu nie jest zdaniem po polsku ani po angielsku.
   @override
-  String toString() => 'RoutingException(${kind.name}): $message';
+  String toString() => 'RoutingException(${kind.name}): ${reason.runtimeType}';
 }
 
 enum RoutingErrorKind {

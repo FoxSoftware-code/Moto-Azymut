@@ -6,7 +6,7 @@ import 'package:moto_router/src/planner/planner_model.dart';
 import 'package:moto_router/src/planner/planner_page.dart';
 
 /// Silnik oddający trasę z zadanym [core.RouteSource].
-class _Routing implements core.RoutingProvider {
+class _Routing with core.DefaultRouteAlternatives implements core.RoutingProvider {
   _Routing(this.source);
 
   final core.RouteSource? source;
@@ -22,6 +22,7 @@ class _Routing implements core.RoutingProvider {
     List<core.Waypoint> points,
     core.RouteProfile profile, {
     core.ProfileTuning tuning = core.ProfileTuning.neutral,
+    List<core.BlockedArea> blockedAreas = const [],
   }) async =>
       core.Route(
         points: const [core.LatLng(50, 20), core.LatLng(50.1, 20.1)],
@@ -135,7 +136,7 @@ void main() {
       const core.RouteSource(
         engine: 'valhalla',
         offline: true,
-        note: 'Instancja nieosiągalna — trasę policzył telefon.',
+        note: core.RouteNote.instanceUnreachableUsedPhone,
       ),
     );
 

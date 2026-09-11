@@ -1,9 +1,8 @@
 import '../geo.dart';
 import '../models.dart';
-import '../navigation/maneuver_text.dart';
 
 /// Rodzaj ostrzeżenia. Kolejność ma znaczenie tylko dla czytelności — o tym,
-/// co usłyszy kierowca, decyduje [HazardText].
+/// co usłyszy kierowca, decyduje warstwa językowa w aplikacji.
 enum HazardKind {
   speedCamera,
   sectionControl,
@@ -178,39 +177,4 @@ List<HazardOnRoute> hazardsAlongRoute(
   }
   out.sort((a, b) => a.atM.compareTo(b.atM));
   return out;
-}
-
-/// Zamiana ostrzeżenia na zdanie do wypowiedzenia.
-class HazardText {
-  const HazardText();
-
-  String label(HazardKind kind) => switch (kind) {
-        HazardKind.speedCamera => 'Fotoradar',
-        HazardKind.sectionControl => 'Odcinkowy pomiar prędkości',
-        HazardKind.redLight => 'Kontrola czerwonego światła',
-        HazardKind.levelCrossing => 'Przejazd kolejowy',
-        HazardKind.sharpCurve => 'Ostry zakręt',
-        HazardKind.dangerousJunction => 'Niebezpieczne skrzyżowanie',
-        HazardKind.animalCrossing => 'Przejście dla zwierząt',
-        HazardKind.looseGravel => 'Luźny żwir',
-        HazardKind.slippery => 'Śliska nawierzchnia',
-        HazardKind.unknown => 'Uwaga',
-      };
-
-  /// „Za 400 metrów fotoradar, ograniczenie 70”.
-  ///
-  /// Odległość idzie na początek, bo to ona decyduje, czy hamować teraz,
-  /// czy dopiero za chwilę.
-  String announcement(Hazard hazard, double distanceM, {ManeuverText? text}) {
-    final distance = (text ?? const ManeuverText()).distance(distanceM);
-    final base = 'Za $distance ${label(hazard.kind).toLowerCase()}';
-    if (hazard.kind == HazardKind.sectionControl && hazard.lengthM != null) {
-      final km = (hazard.lengthM! / 1000).toStringAsFixed(1);
-      return '$base, $km kilometra';
-    }
-    if (hazard.maxspeedKmh != null) {
-      return '$base, ograniczenie ${hazard.maxspeedKmh}';
-    }
-    return base;
-  }
 }

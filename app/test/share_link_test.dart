@@ -4,12 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart' as core;
 import 'package:moto_router/src/data/instance_config.dart';
+import 'package:moto_router/src/data/route_library_store.dart';
 import 'package:moto_router/src/navigation/position_source.dart';
 import 'package:moto_router/src/planner/planner_model.dart';
 import 'package:moto_router/src/planner/planner_page.dart';
 import 'package:moto_router/src/planner/route_export.dart';
 
-class _StubRouting implements core.RoutingProvider {
+class _StubRouting with core.DefaultRouteAlternatives implements core.RoutingProvider {
   @override
   bool get isOffline => false;
 
@@ -18,7 +19,7 @@ class _StubRouting implements core.RoutingProvider {
 
   @override
   Future<core.Route> route(List<core.Waypoint> points, core.RouteProfile profile,
-          {core.ProfileTuning tuning = core.ProfileTuning.neutral}) async =>
+          {core.ProfileTuning tuning = core.ProfileTuning.neutral, List<core.BlockedArea> blockedAreas = const []}) async =>
       core.Route(
         points: [for (final p in points) p.position],
         distanceM: 128400,
@@ -72,6 +73,7 @@ Future<GlobalKey<State<PlannerPage>>> _pump(
   PlannerModel model, {
   RouteExport export = const RouteExport(),
   Stream<String>? incomingLinks,
+  RouteLibraryStore? routeLibrary,
 }) async {
   final key = GlobalKey<State<PlannerPage>>();
   await tester.pumpWidget(MaterialApp(
@@ -81,6 +83,7 @@ Future<GlobalKey<State<PlannerPage>>> _pump(
       instance: _instance,
       export: export,
       incomingLinks: incomingLinks,
+      routeLibrary: routeLibrary,
       positions: StreamPositionSource(const Stream.empty()),
     ),
   ));
@@ -208,13 +211,14 @@ void main() {
     expect(model.waypoints, hasLength(2));
   });
 
-  testWidgets('wejście „Otwórz link" siedzi pod zębatką', (tester) async {
+  testWidgets('import i link nie są już w menu rozwijanym', (tester) async {
     await _pump(tester, _model());
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
 
     await tester.tap(find.byIcon(Icons.settings_outlined));
-    await tester.pumpAndSettle();
+    await tester.pump();
 
-    expect(find.text('Otwórz link z trasą'), findsOneWidget);
+    expect(find.text('Importuj GPX'), findsNothing);
+    expect(find.text('Otwórz link'), findsNothing);
   });
 }

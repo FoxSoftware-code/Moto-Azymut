@@ -7,6 +7,8 @@ import 'package:vector_map_tiles/vector_map_tiles.dart';
 import 'package:vector_map_tiles_pmtiles/vector_map_tiles_pmtiles.dart';
 import 'package:vector_tile_renderer/vector_tile_renderer.dart' as vtr;
 
+import 'map_tile_cache.dart';
+
 /// Warstwa kafli.
 ///
 /// Ten sam kod obsługuje online i offline: `PmTilesVectorTileProvider`
@@ -153,6 +155,7 @@ class MapStyle {
         // powiększenie ponad z14 pokazuje pustkę zamiast rozciągniętej mapy.
         maximumZoom: 18,
         tileOffset: TileOffset.DEFAULT,
+        cacheFolder: MapTileCache.folder,
       );
   }
 

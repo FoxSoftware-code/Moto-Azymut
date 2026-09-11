@@ -1,6 +1,9 @@
 {
   "name": "moto-router (swietokrzyskie, lokalnie)",
   "api_version": 1,
+  "privacy": {
+    "model": "reference_ephemeral"
+  },
   "region": "swietokrzyskie",
   "data_built": "2026-08-11",
   "attribution": "© OpenStreetMap contributors, ODbL",

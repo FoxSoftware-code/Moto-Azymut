@@ -8,6 +8,7 @@ Widget _ekran({
   bool hasEngine = true,
   List<String> regions = const ['Świętokrzyskie'],
   bool hasCorridors = true,
+  bool hasElevation = false,
   ValueChanged<RoutingMode>? onModeChanged,
 }) =>
     MaterialApp(
@@ -16,6 +17,7 @@ Widget _ekran({
         hasEngine: hasEngine,
         regionsWithGraph: regions,
         hasCorridors: hasCorridors,
+        hasElevation: hasElevation,
         onModeChanged: onModeChanged ?? (_) {},
       ),
     );
@@ -34,6 +36,25 @@ void main() {
     expect(find.textContaining('Zakręty w górach'), findsOneWidget);
     expect(find.textContaining('Przewyższeń'), findsOneWidget);
     expect(find.textContaining('Pętle nadal układa'), findsOneWidget);
+  });
+
+  testWidgets('bez rastra wysokości ekran mówi, że przewyższeń nie ma',
+      (tester) async {
+    await tester.pumpWidget(_ekran());
+
+    expect(find.textContaining('nie podaje w ogóle'), findsOneWidget);
+    expect(find.textContaining('rastra'), findsOneWidget);
+  });
+
+  testWidgets('z rastrem wysokości ekran mówi, że liczba jest przybliżona',
+      (tester) async {
+    // Różnica wobec instancji nie znika przez to, że przewyższenia się
+    // pojawiły — zmienia się tylko na „zgrubniej”. To ma być powiedziane.
+    await tester.pumpWidget(_ekran(hasElevation: true));
+
+    expect(find.textContaining('280 m'), findsOneWidget);
+    expect(find.textContaining('nie zmyślona'), findsOneWidget);
+    expect(find.textContaining('nie podaje w ogóle'), findsNothing);
   });
 
   testWidgets('brak silnika i brak grafu to dwa różne zdania', (tester) async {
@@ -63,7 +84,9 @@ void main() {
     // Bez korytarzy trasy offline sa wyraznie prostsze - to glowny nosnik
     // kretosci bez zasiegu, wiec ekran mowi, gdzie to naprawic.
     expect(find.textContaining('Bazy korytarzy nie ma'), findsOneWidget);
-    expect(find.textContaining('ekranie regionów'), findsOneWidget);
+    // Pełna fraza, nie samo „ekranie regionów”: na ten sam ekran odsyła
+    // też brakujący raster wysokości.
+    expect(find.textContaining('Dobierz ją na ekranie regionów'), findsOneWidget);
   });
 
   testWidgets('baza korytarzy na telefonie jest potwierdzona', (tester) async {

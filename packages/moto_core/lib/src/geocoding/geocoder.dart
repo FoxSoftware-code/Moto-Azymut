@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../geo.dart';
 import '../models.dart';
 import '../routing/routing_provider.dart';
+import '../routing/routing_reason.dart';
 
 /// Miejsce znalezione przez wyszukiwarkę.
 class Place {
@@ -65,7 +66,7 @@ class PhotonGeocoder implements Geocoder {
     if (!reply.ok) {
       throw RoutingException(
         RoutingErrorKind.server,
-        'Wyszukiwanie odpowiedziało błędem ${reply.statusCode}.',
+        SearchFailed(reply.statusCode),
       );
     }
     return parse(reply.body);

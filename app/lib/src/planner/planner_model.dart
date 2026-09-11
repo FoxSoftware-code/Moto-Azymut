@@ -1,5 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:moto_core/moto_core.dart';
+
+import '../text/routing_text.dart';
 
 /// Stan planera. Trzyma punkty, profil, suwaki i ostatnio policzoną trasę.
 ///
@@ -15,6 +19,7 @@ class PlannerModel extends ChangeNotifier {
     this.corridors,
     this.places,
     this.tripPlanner,
+    this.aiBlockReason,
   })  : _loopPlanner = loopPlanner,
         _profiles = profiles,
         _tuning = tuning,
@@ -43,6 +48,10 @@ class PlannerModel extends ChangeNotifier {
   /// instancja nie ma czym jej obsłużyć — wtedy wejścia do niej po prostu
   /// nie ma w UI, zamiast pokazywać martwy przycisk.
   final TripPlanner? tripPlanner;
+
+  /// Dlaczego „Zdaniem” nie działa mimo że instancja odpowiada — np. starsza
+  /// wersja API. `null`, gdy brak planera z innego powodu albo działa.
+  final String? aiBlockReason;
 
   bool get canPlanWithAi => tripPlanner != null;
 
@@ -86,6 +95,19 @@ class PlannerModel extends ChangeNotifier {
 
   Route? _route;
   Route? get route => _route;
+
+  /// Strefy zakazu wokół odcinków trasy — tylko silnik online.
+  final List<BlockedArea> _blockedAreas = [];
+  List<BlockedArea> get blockedAreas => List.unmodifiable(_blockedAreas);
+
+  /// Warianty A→B z ostatniego liczenia alternatyw.
+  List<Route> _alternatives = const [];
+  List<Route> get alternatives => List.unmodifiable(_alternatives);
+
+  int _alternativeIndex = 0;
+  int get alternativeIndex => _alternativeIndex;
+
+  bool get hasAlternatives => _alternatives.length > 1;
 
   /// Czy ostatni wynik to pętla z generatora. UI mówi o niej inaczej
   /// („Pętla 100 km”), a nie udaje, że użytkownik sam wyklikał punkty.
@@ -153,12 +175,14 @@ class PlannerModel extends ChangeNotifier {
       _waypoints.add(Waypoint(position, name: name, kind: kind));
     }
     _invalidate();
+    if (name == null) unawaited(_resolveWaypointNames());
   }
 
   void moveWaypoint(int index, LatLng position) {
     if (index < 0 || index >= _waypoints.length) return;
     _waypoints[index] = _waypoints[index].copyWith(position: position);
     _invalidate();
+    unawaited(_resolveWaypointNames());
   }
 
   /// Wstawia punkt w konkretne miejsce. Potrzebne do cofniecia skasowania:
@@ -240,10 +264,74 @@ class PlannerModel extends ChangeNotifier {
     _generation++;
     _clearLoop();
     _clearAi();
+    _alternatives = const [];
+    _alternativeIndex = 0;
     _route = null;
     _error = null;
     _errorKind = null;
     notifyListeners();
+  }
+
+  /// Blokuje odcinek trasy w pobliżu [tap] — wymusza objazd przy przeliczeniu.
+  void blockSegmentNear(LatLng tap) {
+    final pts = _route?.points;
+    if (pts == null || pts.length < 2) return;
+    final hit = nearestSegment(tap, pts);
+    if (hit.distanceM > 150) return;
+    final i = hit.segmentIndex;
+    _blockedAreas.add(
+      BlockedArea.fromSegment(pts[i], pts[i + 1]),
+    );
+    _invalidate();
+  }
+
+  void clearBlockedAreas() {
+    if (_blockedAreas.isEmpty) return;
+    _blockedAreas.clear();
+    _invalidate();
+  }
+
+  void selectAlternative(int index) {
+    if (index < 0 || index >= _alternatives.length) return;
+    if (index == _alternativeIndex && _route != null) return;
+    _alternativeIndex = index;
+    _route = _alternatives[index];
+    notifyListeners();
+  }
+
+  /// Warianty A→B z tego samego zestawu punktów.
+  Future<bool> calculateAlternatives() async {
+    if (!canRoute || _busy) return false;
+    final generation = ++_generation;
+    _busy = true;
+    _error = null;
+    _errorKind = null;
+    notifyListeners();
+    try {
+      final variants = await routing.alternatives(
+        List.of(_waypoints),
+        effectiveProfile,
+        tuning: _tuning,
+        blockedAreas: _blockedAreas,
+      );
+      if (generation != _generation) return false;
+      if (variants.isEmpty) return false;
+      _alternatives = variants;
+      _alternativeIndex = 0;
+      _route = variants.first;
+      _clearLoop();
+      return true;
+    } on RoutingException catch (e) {
+      if (generation != _generation) return false;
+      _error = routingMessage(e.reason);
+      _errorKind = e.kind;
+      return false;
+    } finally {
+      if (generation == _generation) {
+        _busy = false;
+        notifyListeners();
+      }
+    }
   }
 
   /// Liczy trasę. Zwraca `false`, gdy się nie udało — komunikat siedzi
@@ -260,13 +348,16 @@ class PlannerModel extends ChangeNotifier {
         List.of(_waypoints),
         effectiveProfile,
         tuning: _tuning,
+        blockedAreas: _blockedAreas,
       );
       if (generation != _generation) return false; // wynik już nieaktualny
       _route = result;
+      _alternatives = const [];
+      _alternativeIndex = 0;
       return true;
     } on RoutingException catch (e) {
       if (generation != _generation) return false;
-      _error = e.message;
+      _error = routingMessage(e.reason);
       _errorKind = e.kind;
       return false;
     } finally {
@@ -313,19 +404,19 @@ class PlannerModel extends ChangeNotifier {
         ..addAll(plan.waypoints);
       _route = plan.route;
       _aiStops = plan.stops;
-      _aiNotes = plan.notes;
+      _aiNotes = [for (final n in plan.notes) tripNote(n)];
       // Pętlę z warstwy AI meldujemy jako pętlę: karta ma mówić „Pętla",
       // a nie udawać, że użytkownik wyklikał te punkty sam.
       _loop = plan.intent.roundTrip;
       return true;
     } on AiException catch (e) {
       if (generation != _generation) return false;
-      _error = e.message;
+      _error = aiMessage(e.reason);
       _errorKind = null;
       return false;
     } on RoutingException catch (e) {
       if (generation != _generation) return false;
-      _error = e.message;
+      _error = routingMessage(e.reason);
       _errorKind = e.kind;
       return false;
     } finally {
@@ -358,19 +449,66 @@ class PlannerModel extends ChangeNotifier {
       final najlepsza = variants
           .map((v) => v.score.repeatShare)
           .reduce((a, b) => a < b ? a : b);
-      return 'Z tego miejsca nie da się ułożyć pętli bez powtórek — '
-          'najlepsza ma ich ${(najlepsza * 100).round()}%. Spróbuj innego '
+      return 'Trasa wraca po własnych śladach na '
+          '${(najlepsza * 100).round()}% dystansu. Spróbuj innego '
           'dystansu albo ruszenia z innego punktu.';
     }
     if (anchors == LoopAnchors.corridors && corridors == null) {
-      return 'Pętla powstała bez bazy krętości: punkty trafiły tam, gdzie '
-          'wypadł okrąg, a nie na kręte drogi.';
+      return 'Pętla powstała bez mapy krętych dróg: punkty trafiły tam, '
+          'gdzie wypadł okrąg, a nie na kręte odcinki.';
     }
     if (anchors == LoopAnchors.places && places == null) {
       return 'Ta instancja nie wystawia indeksu miejscowości — punkty '
           'trafiły tam, gdzie wypadł okrąg.';
     }
     return null;
+  }
+
+  Future<bool> planLoopByDuration({
+    required LatLng start,
+    required int durationS,
+    LoopAnchors anchors = LoopAnchors.corridors,
+    int? seed,
+  }) async {
+    if (_busy) return false;
+    final generation = ++_generation;
+    _busy = true;
+    _error = null;
+    _errorKind = null;
+    _clearLoop();
+    notifyListeners();
+    try {
+      loopAnchors = anchors;
+      final variants = await _loops.planByDuration(
+        start: start,
+        durationS: durationS,
+        profile: effectiveProfile,
+        tuning: _tuning,
+        anchors: anchors,
+        seed: seed,
+        onProgress: (done, total) {
+          if (generation != _generation) return;
+          _loopProgress = (done, total);
+          notifyListeners();
+        },
+      );
+      if (generation != _generation) return false;
+      _loopVariants = variants;
+      _loopWarning = _ostrzezenieDoPetli(variants, anchors);
+      _applyVariant(0);
+      return true;
+    } on RoutingException catch (e) {
+      if (generation != _generation) return false;
+      _error = routingMessage(e.reason);
+      _errorKind = e.kind;
+      return false;
+    } finally {
+      if (generation == _generation) {
+        _busy = false;
+        _loopProgress = null;
+        notifyListeners();
+      }
+    }
   }
 
   Future<bool> planLoop({
@@ -420,7 +558,7 @@ class PlannerModel extends ChangeNotifier {
         );
         if (ok) return true;
       }
-      _error = e.message;
+      _error = routingMessage(e.reason);
       _errorKind = e.kind;
       return false;
     } finally {
@@ -485,6 +623,30 @@ class PlannerModel extends ChangeNotifier {
         Waypoint(candidate.route.points.last, kind: WaypointKind.finish),
       ]);
     _loop = true;
+    unawaited(_resolveWaypointNames());
+  }
+
+  /// Uzupełnia brakujące nazwy punktów z lokalnego indeksu miejscowości.
+  Future<void> _resolveWaypointNames() async {
+    final src = places;
+    if (src == null) return;
+    var changed = false;
+    for (var i = 0; i < _waypoints.length; i++) {
+      final w = _waypoints[i];
+      if (w.name != null && w.name!.trim().isNotEmpty) continue;
+      try {
+        final near =
+            await src.near(w.position, 15000, limit: 1, maxRank: 4);
+        if (near.isEmpty) continue;
+        _waypoints[i] = w.copyWith(
+          name: formatNearPlaceLabel(w.position, near.first),
+        );
+        changed = true;
+      } on Object catch (_) {
+        // Brak nazwy zostaje — chip pokaże rolę punktu.
+      }
+    }
+    if (changed) notifyListeners();
   }
 
   /// Plan gotowy do podania dalej. Idzie w nim **plan, nie geometria** —
@@ -499,6 +661,102 @@ class PlannerModel extends ChangeNotifier {
       name: name,
       loopDistanceM: _loop ? _route?.distanceM.round() : null,
     );
+  }
+
+  /// Odwraca kolejność punktów — powrót tą samą drogą albo odwrotnie.
+  void reverseWaypoints() {
+    if (_waypoints.length < 2) return;
+    _waypoints.setAll(0, _waypoints.reversed.toList());
+    _renumber();
+    _invalidate();
+  }
+
+  /// Wczytuje zapis lokalny. Geometria, jeśli jest, wchodzi od razu.
+  void applySavedRoute(SavedRoute saved) {
+    _generation++;
+    _clearLoop();
+    _clearAi();
+    _error = null;
+    _errorKind = null;
+    _waypoints
+      ..clear()
+      ..addAll(saved.toWaypoints());
+    final id = saved.profileId;
+    if (id != null) {
+      final known = _profiles.where((p) => p.id == id);
+      if (known.isNotEmpty) _profile = known.first;
+    }
+    _tuning = saved.tuning;
+    _avoid = Avoidances.fromTokens(saved.avoid);
+    _route = saved.toRoute();
+    _loop = saved.isLoop;
+    notifyListeners();
+    unawaited(_resolveWaypointNames());
+  }
+
+  /// Import GPX jako plan — punkty na mapę, trasę liczy użytkownik.
+  void applyGpxPlan(GpxDocument doc, {GpxImporter importer = const GpxImporter()}) {
+    _generation++;
+    _clearLoop();
+    _clearAi();
+    _error = null;
+    _errorKind = null;
+    _route = null;
+    _waypoints
+      ..clear()
+      ..addAll(importer.toPlannerWaypoints(doc));
+    notifyListeners();
+    unawaited(_resolveWaypointNames());
+  }
+
+  /// Import GPX jako gotowa geometria — nawigacja po śladzie.
+  void applyGpxTrack(GpxDocument doc, {GpxImporter importer = const GpxImporter()}) {
+    _generation++;
+    _clearLoop();
+    _clearAi();
+    _error = null;
+    _errorKind = null;
+    _route = importer.toTrackRoute(doc);
+    _waypoints
+      ..clear()
+      ..addAll(importer.toPlannerWaypoints(doc, maxPoints: 8));
+    notifyListeners();
+    unawaited(_resolveWaypointNames());
+  }
+
+  /// Zapis do lokalnej biblioteki.
+  SavedRoute? toSavedRoute({required String id, String? name, bool starred = false}) {
+    if (_waypoints.length < 2) return null;
+    return SavedRoute(
+      id: id,
+      name: name ?? _defaultSavedName(),
+      savedAt: DateTime.now().toUtc(),
+      starred: starred,
+      waypoints: [
+        for (final w in _waypoints)
+          SavedWaypoint(
+            position: w.position,
+            name: w.name,
+            kind: w.kind,
+          ),
+      ],
+      profileId: _profile.id,
+      tuning: _tuning,
+      avoid: _avoid.toTokens(),
+      loopDistanceM: _loop ? _route?.distanceM.round() : null,
+      routePoints: _route == null ? const [] : List.of(_route!.points),
+    );
+  }
+
+  String _defaultSavedName() {
+    final km = _route == null
+        ? null
+        : '${(_route!.distanceM / 1000).round()} km';
+    final start = _waypoints.first.name;
+    final finish = _waypoints.last.name;
+    if (start != null && finish != null) return '$start → $finish';
+    if (km != null) return 'Trasa $km';
+    return 'Trasa ${_waypoints.length} pkt';
   }
 
   /// Wczytuje plan z linku. Trasy **nie liczy** — o tym decyduje ekran,
@@ -524,6 +782,7 @@ class PlannerModel extends ChangeNotifier {
     _tuning = plan.tuning;
     _avoid = Avoidances.fromTokens(plan.avoid);
     notifyListeners();
+    unawaited(_resolveWaypointNames());
   }
 
   /// Kotwice pętli: start, trzy punkty rozłożone po długości geometrii
@@ -627,7 +886,7 @@ class Avoidances {
       id: profile.id,
       label: profile.label,
       baseModel: base,
-      warning: profile.warning,
+      needsWarning: profile.needsWarning,
     );
   }
 

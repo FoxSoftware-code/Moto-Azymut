@@ -113,8 +113,12 @@ void main() {
 
       // 300 m przed: mówi.
       state = session.update(destination(r.points.first, 700, 90));
-      expect(state.announcement, contains('fotoradar'));
-      expect(state.announcement, contains('ograniczenie 70'));
+      // Sesja mówi CO ogłosić; brzmienie („za 300 metrów fotoradar,
+      // ograniczenie 70”) testuje warstwa językowa w aplikacji.
+      expect(state.announcement, isA<HazardAhead>());
+      final ahead = state.announcement! as HazardAhead;
+      expect(ahead.hazard.kind, HazardKind.speedCamera);
+      expect(ahead.hazard.maxspeedKmh, 70);
 
       // Kolejna pozycja nie powtarza tego samego zdania.
       state = session.update(destination(r.points.first, 750, 90));
@@ -129,7 +133,7 @@ void main() {
         durationS: 600,
         instructions: const [
           Instruction(
-            sign: ManeuverText.signRight,
+            sign: ManeuverSign.right,
             text: 'Turn right',
             distanceM: 100,
             durationS: 10,
@@ -146,7 +150,9 @@ void main() {
 
       // 500 m przed skrętem (800 m) i 520 m przed fotoradarem: manewr wygrywa.
       final state = session.update(destination(points.first, 500, 90));
-      expect(state.announcement, contains('prawo'));
+      expect(state.announcement, isA<ManeuverAhead>());
+      expect((state.announcement! as ManeuverAhead).instruction.sign,
+          ManeuverSign.right);
       expect(state.nextHazard, isNotNull, reason: 'ostrzeżenie nadal jest w stanie');
     });
 
@@ -174,8 +180,12 @@ void main() {
       final session = NavigationSession(route: r, hazards: [section]);
 
       final state = session.update(destination(r.points.first, 300, 90));
-      expect(state.announcement, contains('odcinkowy pomiar'));
-      expect(state.announcement, contains('2.8 kilometra'));
+      // Długość odcinka jedzie w danych; że zdanie ma ją wymienić,
+      // sprawdza test warstwy językowej w aplikacji.
+      expect(state.announcement, isA<HazardAhead>());
+      final ahead = state.announcement! as HazardAhead;
+      expect(ahead.hazard.kind, HazardKind.sectionControl);
+      expect(ahead.hazard.lengthM, 2800);
     });
 
     test('bez warstwy nic się nie zmienia', () {

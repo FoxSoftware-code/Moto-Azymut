@@ -137,7 +137,7 @@ void main() {
 
 /// Silnik, który po prostu łączy punkty. Wystarczy, żeby sprawdzić, skąd
 /// wzięły się kotwice.
-class _StraightRouting implements RoutingProvider {
+class _StraightRouting with DefaultRouteAlternatives implements RoutingProvider {
   @override
   bool get isOffline => true;
 
@@ -146,7 +146,7 @@ class _StraightRouting implements RoutingProvider {
 
   @override
   Future<Route> route(List<Waypoint> points, RouteProfile profile,
-      {ProfileTuning tuning = ProfileTuning.neutral}) async {
+      {ProfileTuning tuning = ProfileTuning.neutral, List<BlockedArea> blockedAreas = const []}) async {
     final pts = [for (final w in points) w.position];
     return Route(
       points: pts,

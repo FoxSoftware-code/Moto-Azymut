@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:moto_core/moto_core.dart' as core;
 
+import '../../text/pl_phrases.dart';
+
 import '../tokens.dart';
 
 /// Ikona ostrzeżenia. Kształt niesie rodzaj — przy trasie z dziesięcioma
@@ -52,7 +54,7 @@ class HazardMarker extends StatelessWidget {
     );
     if (onTap == null) return marker;
     return Tooltip(
-      message: tooltip ?? const core.HazardText().label(kind),
+      message: tooltip ?? const PlHazardPhrases().label(kind),
       child: GestureDetector(onTap: onTap, child: marker),
     );
   }

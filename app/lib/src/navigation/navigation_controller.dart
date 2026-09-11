@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:moto_core/moto_core.dart';
 
+import '../text/phrases.dart';
+import '../text/routing_text.dart';
+import '../text/pl_phrases.dart';
 import 'position_source.dart';
 
 /// Co robi warstwa mowy. Interfejs, a nie `flutter_tts` wprost, bo
@@ -31,11 +34,14 @@ class NavigationController extends ChangeNotifier {
   NavigationController({
     required Route route,
     required this.positions,
+    List<Waypoint>? waypoints,
     this.speaker = const SilentSpeaker(),
+    this.phrases = plPhrases,
     this.onReroute,
     this.hazards = const [],
     NavigationSession? session,
   })  : _route = route,
+        _remainingWaypoints = _initialRemaining(waypoints, route),
         _session = session ?? NavigationSession(route: route, hazards: hazards);
 
   /// Warstwa ostrzeżeń dla całego przejazdu. Trzymana tutaj, a nie tylko
@@ -46,15 +52,33 @@ class NavigationController extends ChangeNotifier {
   final PositionSource positions;
   final Speaker speaker;
 
-  /// Wołane raz na potwierdzony zjazd z trasy. Przeliczenie jest decyzją
-  /// wyżej — kontroler nie zna silnika routingu.
-  final Future<Route?> Function(LatLng from)? onReroute;
+  /// Zdania w języku użytkownika. Sesja w rdzeniu oddaje [Announcement],
+  /// czyli sam powód odezwania się — bez tego kontroler nie miałby czego
+  /// podać syntezatorowi.
+  final Phrases phrases;
+
+  /// Wołane przy zjeździe z trasy albo po pominięciu punktu pośredniego.
+  /// Przeliczenie jest decyzją wyżej — kontroler nie zna silnika routingu.
+  final Future<Route?> Function(
+    LatLng from,
+    List<Waypoint> remaining,
+  )? onReroute;
 
   Route _route;
   NavigationSession _session;
   StreamSubscription<DevicePosition>? _sub;
 
+  /// Punkty jeszcze do odwiedzenia (po starcie): via…, meta.
+  List<Waypoint> _remainingWaypoints;
+
   Route get route => _route;
+
+  List<Waypoint> get remainingWaypoints =>
+      List.unmodifiable(_remainingWaypoints);
+
+  /// Czy można pominąć najbliższy punkt pośredni.
+  bool get canSkipVia =>
+      _remainingWaypoints.any((w) => w.kind == WaypointKind.via);
 
   /// Ostrzeżenia przypięte do aktualnej trasy — te same, o których mówi
   /// sesja. Ekran rysuje je z tego, zamiast liczyć przypięcie drugi raz.
@@ -74,6 +98,19 @@ class NavigationController extends ChangeNotifier {
 
   String? _error;
   String? get error => _error;
+
+  static List<Waypoint> _initialRemaining(
+    List<Waypoint>? waypoints,
+    Route route,
+  ) {
+    if (waypoints != null && waypoints.length >= 2) {
+      return List.of(waypoints.sublist(1));
+    }
+    if (route.points.length >= 2) {
+      return [Waypoint(route.points.last, kind: WaypointKind.finish)];
+    }
+    return const [];
+  }
 
   Future<bool> start() async {
     // Platforma bez zaimplementowanego kanalu rzuca stad wyjatkiem. Bez
@@ -109,15 +146,30 @@ class NavigationController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Pomija najbliższy punkt pośredni i przelicza trasę do kolejnych celów.
+  Future<void> skipNextVia() async {
+    final idx =
+        _remainingWaypoints.indexWhere((w) => w.kind == WaypointKind.via);
+    if (idx < 0) return;
+    _remainingWaypoints = [
+      ..._remainingWaypoints.sublist(0, idx),
+      ..._remainingWaypoints.sublist(idx + 1),
+    ];
+    notifyListeners();
+    final pos = _last?.position ?? _route.points.first;
+    await _reroute(pos);
+  }
+
   Future<void> _onPosition(DevicePosition device) async {
     _last = device;
     final state = _session.update(device.position);
     _state = state;
     notifyListeners();
 
-    final phrase = state.announcement;
-    if (phrase != null && !_muted) {
-      unawaited(speaker.say(phrase));
+    // Rdzeń mówi CO ogłosić, zdanie powstaje tutaj.
+    final what = state.announcement;
+    if (what != null && !_muted) {
+      unawaited(speaker.say(phrases.announcement(what)));
     }
     if (state.offRoute && !_rerouting) {
       await _reroute(device.position);
@@ -130,7 +182,7 @@ class NavigationController extends ChangeNotifier {
     _rerouting = true;
     notifyListeners();
     try {
-      final fresh = await handler(from);
+      final fresh = await handler(from, _remainingWaypoints);
       if (fresh != null && fresh.points.length >= 2) {
         _route = fresh;
         // Nowa trasa to nowa historia zapowiedzi — inaczej pierwszy manewr
@@ -139,7 +191,7 @@ class NavigationController extends ChangeNotifier {
         _state = _session.update(from);
       }
     } on RoutingException catch (e) {
-      _error = e.message;
+      _error = routingMessage(e.reason);
     } finally {
       _rerouting = false;
       notifyListeners();

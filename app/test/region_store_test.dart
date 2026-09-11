@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart' as core;
 import 'package:moto_router/src/data/region_store.dart';
+import 'package:moto_router/src/text/pl_phrases.dart';
 import 'package:moto_router/src/data/regions_client.dart';
 
 /// Serwer plików bez sieci. Umie to, co Caddy: całość albo ogon od offsetu
@@ -230,21 +231,54 @@ void main() {
     );
 
     expect(result.covered, isFalse);
-    expect(result.message, contains('Pobierz'));
+    // Zdanie składa aplikacja; rdzeń oddaje fakt i listę regionów.
+    expect(PlStatusPhrases.coverage(result), contains('Pobierz'));
   });
 
   group('rodzaje plikow regionu', _rodzajePlikow);
 }
 
-/// Bufor, który przechodzi kontrolę nagłówka **obu** nowych rodzajów naraz:
-/// „SQLite format 3” na offsecie 0 i „ustar” na 257. Dzięki temu atrapa
-/// pobierania nadal serwuje jedną treść wszystkim plikom.
+/// Bufor, który przechodzi kontrolę nagłówka **wszystkich** sprawdzanych
+/// rodzajów naraz: „SQLite format 3” na offsecie 0 i „ustar” na 257.
+/// Dzięki temu atrapa pobierania nadal serwuje jedną treść wszystkim plikom.
+///
+/// Raster wysokości ma magic na offsecie 0, czyli tam gdzie SQLite —
+/// jednym buforem obu nie da się zadowolić, stąd [_elevationHeader].
 Uint8List _validHeaders({int length = 1000}) {
   final bytes = Uint8List(length)..fillRange(0, length, 7);
   bytes.setAll(0, 'SQLite format 3'.codeUnits);
   bytes.setAll(257, 'ustar'.codeUnits);
   return bytes;
 }
+
+Uint8List _elevationHeader({int length = 1000}) {
+  final bytes = Uint8List(length)..fillRange(0, length, 7);
+  bytes.setAll(0, 'MOTOELEV'.codeUnits);
+  return bytes;
+}
+
+/// Katalog z samym rastrem wysokości.
+///
+/// Osobno od [_fullListing], bo atrapa pobierania serwuje jedną treść
+/// wszystkim plikom, a magic rastra siedzi na offsecie 0 — tam gdzie
+/// nagłówek SQLite bazy korytarzy. Jednym buforem nie da się przejść obu
+/// kontroli naraz i dobrze: to znaczy, że kontrole faktycznie działają.
+RegionListing _elevationListing() => RegionListing(
+      region: const core.OfflineRegion(
+        id: 'swietokrzyskie',
+        name: 'Świętokrzyskie',
+        bounds: core.BBox(50.17, 19.69, 51.35, 21.88),
+        sizeBytes: 1000,
+        dataBuilt: '2026-08-11',
+      ),
+      files: [
+        RegionFile(
+          kind: RegionKind.elevation,
+          url: Uri.parse('http://instancja.test/offline/elevation.bin'),
+          sizeBytes: 1000,
+        ),
+      ],
+    );
 
 RegionListing _fullListing({
   String id = 'swietokrzyskie',
@@ -378,6 +412,27 @@ void _rodzajePlikow() {
 
     expect(ok, isFalse);
     expect(store.error, contains('SQLite'));
+  });
+
+  test('raster wysokości zapisuje się pod własnym rozszerzeniem', () async {
+    downloader.content = _elevationHeader();
+
+    final ok = await store.download(_elevationListing());
+
+    expect(ok, isTrue, reason: store.error);
+    expect(store['swietokrzyskie']!.paths[RegionKind.elevation],
+        endsWith('/elevation.bin'));
+  });
+
+  test('raster wysokości bez nagłówka nie wchodzi do spisu', () async {
+    // Przerwane pobieranie ma paść tutaj, a nie objawić się
+    // przewyższeniami wziętymi znikąd w środku wyjazdu.
+    downloader.content = Uint8List.fromList(List.filled(1000, 7));
+
+    final ok = await store.download(_elevationListing());
+
+    expect(ok, isFalse);
+    expect(store.error, contains('raster wysokości'));
   });
 
   test('pusty wybór rodzajów mówi, że nie ma czego pobrać', () async {

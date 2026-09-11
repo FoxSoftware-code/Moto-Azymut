@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:moto_core/moto_core.dart';
 
+import '../text/pl_phrases.dart';
+
 import '../navigation/navigation_controller.dart' show Speaker, SilentSpeaker;
 import '../navigation/position_source.dart';
 import 'mqtt_group_transport.dart';
@@ -215,7 +217,7 @@ class GroupController extends ChangeNotifier {
     _state = state;
     for (final alert in state.alerts) {
       _alerts.insert(0, TimedGroupAlert(alert, now));
-      if (_spoken) unawaited(speaker.say(alert.message));
+      if (_spoken) unawaited(speaker.say(PlStatusPhrases.groupAlert(alert)));
     }
     // Powtórzeń pilnuje GroupAlertDetector w rdzeniu - tutaj przycinamy
     // wyłącznie długość listy na ekranie.

@@ -39,6 +39,7 @@ Licencja: Apache-2.0. Dane wynikowe: ODbL (© OpenStreetMap contributors).
 """
 
 import argparse
+import difflib
 import json
 import math
 import os
@@ -91,6 +92,41 @@ def fts_query(toks):
     return " AND ".join(parts)
 
 
+# Ile pierwszych znakow tokena musi sie zgadzac, zeby wpis w ogole trafil
+# pod ocene podobienstwa. Literowka siedzi zwykle dalej niz na trzeciej
+# pozycji („kielcy", „checniy"), a krotszy prefiks wciagalby pol bazy.
+FUZZY_PREFIX = 3
+
+# Prog podobienstwa nazwy do zapytania. Nizej zaczynaja wchodzic slowa,
+# ktore z zapytaniem nie maja nic wspolnego poza pierwsza sylaba.
+FUZZY_RATIO = 0.72
+
+
+def fuzzy_query(toks):
+    """Zapytanie ratunkowe: kazdy token skrocony do prefiksu i z gwiazdka.
+
+    Odpalane WYLACZNIE wtedy, gdy dokladne nie znalazlo nic. FTS5 nie ma
+    odleglosci edycyjnej, a `spellfix1` nie wchodzi w sklad sqlite3
+    z Pythona - wiec prefiks wyciaga kandydatow, a o kolejnosci decyduje
+    dopiero podobienstwo liczone w `_fuzzy_ratio`.
+    """
+    parts = []
+    for tok in toks:
+        prefix = tok[:FUZZY_PREFIX]
+        parts.append('(name:"%s"* OR city:"%s"*)' % (prefix, prefix))
+    return " AND ".join(parts)
+
+
+def _fuzzy_ratio(name, folded):
+    """Podobienstwo nazwy do calego zapytania, 0..1.
+
+    `difflib` jest w bibliotece standardowej i liczy to na kilkuset
+    kandydatach w ulamku milisekundy - a wyszukiwarka i tak dziala po
+    zapytaniu, ktore nic nie znalazlo, wiec nie ma czego spowalniac.
+    """
+    return difflib.SequenceMatcher(None, name, folded).ratio()
+
+
 def haversine(lat1, lon1, lat2, lon2):
     r = 6371000.0
     p1, p2 = math.radians(lat1), math.radians(lat2)
@@ -122,25 +158,42 @@ class Places:
             self._local.conn = conn
         return conn
 
-    def search(self, query, near=None, limit=8):
-        toks = tokens(query)
-        if not toks:
-            return []
+    def _match(self, expression):
+        """Kandydaci z FTS. Blad skladni FTS5 (np. same znaki specjalne)
+        to pusty wynik, nie 500 w srodku wyjazdu."""
         try:
-            rows = self.db.execute(
+            return self.db.execute(
                 """
                 SELECT p.* FROM place_fts f JOIN place p ON p.id = f.rowid
                  WHERE place_fts MATCH ? LIMIT ?
                 """,
-                (fts_query(toks), CANDIDATES),
+                (expression, CANDIDATES),
             ).fetchall()
         except sqlite3.OperationalError:
-            # Zapytanie nie do sparsowania przez FTS5 (np. same znaki
-            # specjalne). Pusty wynik, nie 500 w srodku wyjazdu.
             return []
 
+    def search(self, query, near=None, limit=8):
+        toks = tokens(query)
+        if not toks:
+            return []
+        rows = self._match(fts_query(toks))
+
         folded = " ".join(toks)
-        scored = [(self._score(row, toks, folded, near), row) for row in rows]
+
+        # Dopiero gdy dokladne zapytanie nie znalazlo NIC, probujemy
+        # literowki. Kolejnosc jest istotna: fuzzy nigdy nie ma prawa
+        # wypchnac trafienia dokladnego, a przy pustym wyniku nie ma
+        # czego psuc.
+        fuzzy = {}
+        if not rows:
+            for row in self._match(fuzzy_query(toks)):
+                ratio = _fuzzy_ratio(fold(row["name"]), folded)
+                if ratio >= FUZZY_RATIO:
+                    fuzzy[row["id"]] = ratio
+                    rows.append(row)
+
+        scored = [(self._score(row, toks, folded, near, fuzzy.get(row["id"])), row)
+                  for row in rows]
         scored.sort(key=lambda s: s[0])
 
         # Dwa rodzaje powtorzen na jednej liscie podpowiedzi:
@@ -170,11 +223,20 @@ class Places:
                 break
         return out
 
-    def _score(self, row, toks, folded, near):
+    def _score(self, row, toks, folded, near, fuzzy=None):
         """Mniej = wyzej. Kolejno: jak dobrze trafia w nazwe, jak wazny
-        jest obiekt, jak daleko od kierowcy."""
+        jest obiekt, jak daleko od kierowcy.
+
+        `fuzzy` to podobienstwo (0..1) dla wpisu, ktory przeszedl dopiero
+        przez zapytanie ratunkowe - albo `None` dla trafienia dokladnego.
+        """
         name = fold(row["name"])
-        if name == folded:
+        if fuzzy is not None:
+            # Wlasny, najgorszy tier. Wpis, ktory pasuje tylko po
+            # poprawieniu literowki, stoi ZA kazdym dokladnym - nawet za
+            # takim, ktory trafil wylacznie przez miejscowosc.
+            tier = 4
+        elif name == folded:
             tier = 0
         elif name.startswith(folded):
             tier = 1
@@ -186,6 +248,12 @@ class Places:
             tier = 3
 
         score = tier * 100.0 + row["rank"]
+
+        if fuzzy is not None:
+            # Wewnatrz tieru literowek o kolejnosci decyduje podobienstwo,
+            # a nie waga obiektu: kto pomylil litere w nazwie wsi, chce tej
+            # wsi, a nie miasta o podobnym poczatku.
+            score -= fuzzy * 10.0
 
         population = row["population"] or 0
         if population > 0:

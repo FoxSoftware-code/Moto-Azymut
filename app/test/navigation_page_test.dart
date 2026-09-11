@@ -34,14 +34,14 @@ Route _route() {
     durationS: 300,
     instructions: [
       const Instruction(
-          sign: ManeuverText.signRight,
+          sign: ManeuverSign.right,
           text: 'Turn right',
           distanceM: 600,
           durationS: 60,
           pointIndex: 20,
           streetName: 'Leśna'),
       const Instruction(
-          sign: ManeuverText.signFinish,
+          sign: ManeuverSign.finish,
           text: 'Arrive',
           distanceM: 0,
           durationS: 0,
@@ -143,6 +143,8 @@ void main() {
       headingDeg: headingDeg,
     ));
     await tester.pumpAndSettle();
+    // Kamera ma wlasny interwal — domknij okno coalescingu w testach.
+    await tester.pump(const Duration(milliseconds: 550));
   }
 
   testWidgets('pas manewru pokazuje glif, a nie samo zdanie', (tester) async {

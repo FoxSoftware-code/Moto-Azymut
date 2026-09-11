@@ -16,13 +16,42 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 set(VALHALLA_FFI_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
+# Ninja domyslnie odpala tyle kompilacji, ile jest rdzeni. Jednostka kompilacji
+# Valhalli ciagnie za soba naglowki Boosta i bierze ~1-2 GB, wiec na 12 rdzeniach
+# i 16 GB RAM maszyna wchodzi w swap: pojedynczy clang++ zyje wtedy godzinami
+# zamiast sekund, a caly build - doba. Pula ogranicza rownoleglosc do liczby
+# procesow, ktore mieszcza sie w pamieci; na wiekszej maszynie wystarczy podniesc
+# -DVALHALLA_FFI_COMPILE_JOBS.
+set(VALHALLA_FFI_COMPILE_JOBS "4" CACHE STRING "Rownoczesne kompilacje przy budowie Valhalli")
+set_property(GLOBAL PROPERTY JOB_POOLS
+  valhalla_compile=${VALHALLA_FFI_COMPILE_JOBS}
+  valhalla_link=1)
+set(CMAKE_JOB_POOL_COMPILE valhalla_compile)
+set(CMAKE_JOB_POOL_LINK valhalla_link)
+
 # Valhalla sprawdza CMAKE_BUILD_TYPE wobec wlasnej listy, w ktorej zamiast
 # MinSizeRel stoi literowka "MinRelSize" - podanie prawdziwej nazwy CMake'a
 # zatrzymuje konfiguracje. Budujemy wiec jako Release i sami podmieniamy
 # optymalizacje na rozmiar, bo o rozmiar .so tu chodzi, nie o ostatni procent
 # czasu liczenia trasy.
+# Gradle podaje typ mala litera ("release"/"debug"), a porownanie w Valhalli
+# jest czule na wielkosc liter - bez tej normalizacji konfiguracja zatrzymuje
+# sie na "Unrecognized build type".
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
+else()
+  string(TOLOWER "${CMAKE_BUILD_TYPE}" _build_type_lower)
+  if(_build_type_lower STREQUAL "debug")
+    set(CMAKE_BUILD_TYPE Debug CACHE STRING "" FORCE)
+  elseif(_build_type_lower STREQUAL "relwithdebinfo")
+    set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "" FORCE)
+  elseif(_build_type_lower STREQUAL "none")
+    set(CMAKE_BUILD_TYPE None CACHE STRING "" FORCE)
+  else()
+    # release, minsizerel i wszystko inne -> Release; rozmiar .so i tak
+    # wymuszamy ponizej flagami -Os.
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
+  endif()
 endif()
 set(CMAKE_CXX_FLAGS_RELEASE "-Os -DNDEBUG" CACHE STRING "" FORCE)
 set(CMAKE_C_FLAGS_RELEASE "-Os -DNDEBUG" CACHE STRING "" FORCE)
@@ -88,7 +117,7 @@ if(NOT EXISTS "${PROTOC_HOST}")
     message(FATAL_ERROR "Konfiguracja protoc dla hosta nie powiodla sie")
   endif()
   execute_process(
-    COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_BINARY_DIR}/protobuf-host" --target protoc --parallel
+    COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_BINARY_DIR}/protobuf-host" --target protoc --parallel "${VALHALLA_FFI_COMPILE_JOBS}"
     RESULT_VARIABLE _res OUTPUT_QUIET)
   if(NOT _res EQUAL 0)
     message(FATAL_ERROR "Build protoc dla hosta nie powiodl sie")
@@ -104,6 +133,20 @@ if(NOT EXISTS "${PROTOBUF_PREFIX}/lib/libprotobuf-lite.a")
       "-DANDROID_ABI=${ANDROID_ABI}"
       "-DANDROID_PLATFORM=${ANDROID_PLATFORM}"
       "-DANDROID_STL=${ANDROID_STL}")
+  elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    # Na iOS nie ma pliku toolchainu - krosskompilacje opisuja same zmienne
+    # CMake'a, a podkonfiguracja ich nie dziedziczy. Bez przepisania ich tutaj
+    # protobuf dla "urzadzenia" buduje sie dla macOS i wychodzi to dopiero przy
+    # sklejaniu xcframeworka jako "binaries with multiple platforms".
+    # Srednik w liscie architektur ("arm64;x86_64" dla symulatora) rozpadlby sie
+    # w execute_process na dwa osobne argumenty - podkonfiguracja dostalaby
+    # sam arm64 i bezpanskie "x86_64". Escape zostawia go w jednym -D.
+    string(REPLACE ";" "\\;" _ios_archs "${CMAKE_OSX_ARCHITECTURES}")
+    list(APPEND _protobuf_target_args
+      "-DCMAKE_SYSTEM_NAME=iOS"
+      "-DCMAKE_OSX_SYSROOT=${CMAKE_OSX_SYSROOT}"
+      "-DCMAKE_OSX_ARCHITECTURES=${_ios_archs}"
+      "-DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
   endif()
   execute_process(
     COMMAND "${CMAKE_COMMAND}" -S "${PROTOBUF_SOURCE_DIR}" -B "${CMAKE_BINARY_DIR}/protobuf-target"
@@ -115,7 +158,7 @@ if(NOT EXISTS "${PROTOBUF_PREFIX}/lib/libprotobuf-lite.a")
     message(FATAL_ERROR "Konfiguracja protobufa dla urzadzenia nie powiodla sie")
   endif()
   execute_process(
-    COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_BINARY_DIR}/protobuf-target" --target install --parallel
+    COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_BINARY_DIR}/protobuf-target" --target install --parallel "${VALHALLA_FFI_COMPILE_JOBS}"
     RESULT_VARIABLE _res OUTPUT_QUIET)
   if(NOT _res EQUAL 0)
     message(FATAL_ERROR "Build protobufa dla urzadzenia nie powiodl sie")

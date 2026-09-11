@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import '../geo.dart';
 import '../hazards/hazards.dart';
 import '../models.dart';
-import 'maneuver_text.dart';
+import 'announcement.dart';
 
 /// Stan nawigacji po jednej aktualizacji pozycji.
 class NavigationState {
@@ -49,7 +49,9 @@ class NavigationState {
 
   /// Zdanie do wypowiedzenia **teraz**. `null`, gdy nie ma czego mówić —
   /// warstwa TTS nie ma prawa decydować, kiedy się odezwać.
-  final String? announcement;
+  /// Co powiedzieć — jako **wartość**, nie zdanie. Sesja decyduje kiedy się
+  /// odezwać; zdanie składa aplikacja w języku użytkownika.
+  final Announcement? announcement;
 }
 
 /// Sesja nawigacji turn-by-turn.
@@ -60,8 +62,6 @@ class NavigationState {
 class NavigationSession {
   NavigationSession({
     required this.route,
-    this.text = const ManeuverText(),
-    this.hazardText = const HazardText(),
     List<Hazard> hazards = const [],
     this.offRouteThresholdM = 50,
     this.offRouteConfirmations = 3,
@@ -74,8 +74,6 @@ class NavigationSession {
         _hazards = hazardsAlongRoute(route, hazards);
 
   final Route route;
-  final ManeuverText text;
-  final HazardText hazardText;
 
   /// Ostrzeżenia przypięte do trasy, posortowane po dystansie przejazdu.
   /// Puste, gdy instancja nie daje warstwy albo kierowca ją wyłączył —
@@ -195,17 +193,17 @@ class NavigationSession {
     return null;
   }
 
-  String? _announcementFor(
+  Announcement? _announcementFor(
     (int, Instruction)? next,
     double? distance,
     bool offRoute,
     bool arrived,
   ) {
     if (offRoute) {
-      return _speakOnce('off-route', 'Zjechałeś z trasy');
+      return _speakOnce('off-route', const OffRoute());
     }
     if (arrived) {
-      return _speakOnce('arrived', 'Jesteś na miejscu');
+      return _speakOnce('arrived', const Arrived());
     }
     if (next == null || distance == null) return null;
 
@@ -221,7 +219,7 @@ class NavigationSession {
           for (final t in announceAtM)
             if (distance <= t) 'm$index@$t',
         ]);
-        return text.announcement(instruction, distance);
+        return ManeuverAhead(instruction, distance);
       }
     }
     return null;
@@ -238,20 +236,17 @@ class NavigationSession {
 
   /// Zapowiedź ostrzeżenia. Ustępuje manewrom: „za 150 metrów w prawo”
   /// jest ważniejsze niż fotoradar, a dwa zdania naraz to żadne z nich.
-  String? _hazardAnnouncement(HazardOnRoute? next, double progress) {
+  Announcement? _hazardAnnouncement(HazardOnRoute? next, double progress) {
     if (next == null) return null;
     final distance = next.atM - progress;
     if (distance < 0 || distance > hazardAnnounceAtM) return null;
-    return _speakOnce(
-      'h${next.atM.round()}',
-      hazardText.announcement(next.hazard, distance, text: text),
-    );
+    return _speakOnce('h${next.atM.round()}', HazardAhead(next.hazard, distance));
   }
 
-  String? _speakOnce(String key, String phrase) {
+  Announcement? _speakOnce(String key, Announcement what) {
     if (_spoken.contains(key)) return null;
     _spoken.add(key);
-    return phrase;
+    return what;
   }
 
   int _clampIndex(int index) => index.clamp(0, _cumulative.length - 1);

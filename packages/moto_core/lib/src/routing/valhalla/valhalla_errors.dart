@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../models.dart';
+import '../routing_reason.dart';
 
 /// Błędy Valhalli w kategoriach, którymi mówi reszta aplikacji.
 ///
@@ -42,28 +43,24 @@ RoutingException valhallaError(Map<String, Object?> json) {
   return switch (code) {
     ValhallaErrorCodes.noSuitableEdges => RoutingException(
         RoutingErrorKind.pointNotFound,
-        'Któryś z punktów nie ma w pobliżu drogi przejezdnej tym profilem.',
+        const PointOffRoad(),
         details: message,
       ),
     ValhallaErrorCodes.outsideTiles => RoutingException(
         RoutingErrorKind.pointOutOfBounds,
-        'Trasa wychodzi poza pobrany region — pobierz sąsiedni region '
-        'i spróbuj ponownie.',
+        const PointOutOfRegion(),
         details: message,
       ),
     ValhallaErrorCodes.unconnectedRegions ||
     ValhallaErrorCodes.noPathFound =>
       RoutingException(
         RoutingErrorKind.noConnection,
-        'Nie ma połączenia między punktami przy tym profilu. '
-        'Poluzuj profil albo przesuń punkt.',
+        const NoConnectionForProfile(),
         details: message,
       ),
     _ => RoutingException(
         RoutingErrorKind.server,
-        message == null || message.isEmpty
-            ? 'Silnik na telefonie nie policzył trasy.'
-            : 'Silnik na telefonie: $message',
+        EngineRejected(message == null || message.isEmpty ? null : message),
         details: json,
       ),
   };

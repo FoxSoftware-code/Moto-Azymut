@@ -13,10 +13,11 @@ Zakres jest swiadomie wezszy niz w Photonie:
   * nazwane obiekty (zamek, jezioro, przelecz, stacja, hotel...),
   * ulice i drogi z nazwa, zdeduplikowane po nazwie w komorce ~5 km.
 
-Numerow domow NIE indeksujemy: to setki tysiecy wezlow addr:* na region,
-a punkt startowy trasy motocyklowej wybiera sie z mapy albo z GPS-a, nie
-przez wpisanie adresu. Gdy kiedys beda potrzebne, dolozy sie je tu jako
-osobny `kind`.
+Numery domow sa za flaga `--addresses` i domyslnie ich NIE MA: to setki
+tysiecy wezlow addr:* na region, a punkt startowy trasy motocyklowej
+wybiera sie zwykle z mapy albo z GPS-a. Decyzje o tym, ile ma wazyc baza
+na telefonie administratora instancji, podejmuje administrator - nie
+pipeline. Z flaga dochodzi `kind='address'` o nazwie „Ulica 12".
 
 Wyjscie czyta `geocode_server.py`, ktory podaje je w ksztalcie odpowiedzi
 Photona - dzieki temu `PhotonGeocoder` w aplikacji zostaje bez zmian.
@@ -83,6 +84,16 @@ STREET_VALUES = {
 # wynik, a nie 40 odcinkow way, na ktore OSM dzieli te sama ulice.
 STREET_CELL_DEG = 0.05
 
+# Komorka deduplikacji adresow: ~1 km. Ten sam numer bywa w OSM i wezlem
+# (`addr:*` na punkcie), i obrysem budynku - to jeden adres, nie dwa.
+# Komorka jest drobniejsza niz przy ulicach, bo „Polna 1" w sasiednich
+# wsiach to naprawde rozne adresy.
+ADDRESS_CELL_DEG = 0.01
+
+# Waga adresu w sortowaniu. Nizej niz ulica (8): kto wpisuje sama nazwe
+# ulicy, chce ulicy, a nie pierwszego domu przy niej.
+ADDRESS_RANK = 9
+
 SCHEMA = """
 PRAGMA journal_mode=OFF;
 PRAGMA synchronous=OFF;
@@ -90,7 +101,7 @@ PRAGMA synchronous=OFF;
 CREATE TABLE place (
   id       INTEGER PRIMARY KEY,
   name     TEXT NOT NULL,
-  kind     TEXT NOT NULL,          -- place | poi | street
+  kind     TEXT NOT NULL,          -- place | poi | street | address
   osm_type TEXT NOT NULL,          -- n | w
   osm_id   INTEGER NOT NULL,
   osm_key  TEXT,
@@ -118,11 +129,13 @@ class Collector(osmium.SimpleHandler):
     """Jedno przejscie po pliku. Miejscowosci laduja osobno, bo sluza
     potem za `city` dla ulic i POI."""
 
-    def __init__(self):
+    def __init__(self, addresses=False):
         super().__init__()
+        self.want_addresses = addresses
         self.places = []   # (name, value, lat, lon, rank, population, osm_type, osm_id)
         self.rows = []     # (name, kind, osm_type, osm_id, key, value, lat, lon, rank)
         self.streets = {}  # (name, cell) -> wiersz
+        self.addresses = {}  # (ulica, numer, cell) -> wiersz
         self.skipped_noloc = 0
 
     # --- rozpoznawanie -----------------------------------------------------
@@ -133,7 +146,35 @@ class Collector(osmium.SimpleHandler):
                 return key, value
         return None, None
 
+    def _address(self, osm_type, osm_id, tags, lat, lon):
+        """Adres jako osobny wpis. Celowo NIE przerywa dalszego rozpoznawania:
+        nazwany budynek z adresem ma trafic do indeksu dwa razy, raz jako
+        obiekt („Muzeum Narodowe"), raz jako adres („Zamkowa 3")."""
+        number = (tags.get("addr:housenumber") or "").strip()
+        if not number:
+            return
+        # `addr:place` zastepuje ulice tam, gdzie ulic nie ma - w polowie
+        # polskich wsi numeruje sie od nazwy miejscowosci.
+        street = (tags.get("addr:street") or tags.get("addr:place") or "").strip()
+        if not street:
+            return
+
+        cell = (round(lat / ADDRESS_CELL_DEG), round(lon / ADDRESS_CELL_DEG))
+        key = (street.lower(), number.lower(), cell)
+        # Nazwa jest pelna („Sienkiewicza 12"), bo to ona idzie do FTS
+        # i to po niej liczy sie ranking: z sama ulica w `name` zapytanie
+        # „sienkiewicza 12" nie odroznialoby domu 12 od domu 40.
+        self.addresses.setdefault(
+            key,
+            ("%s %s" % (street, number), "address", osm_type, osm_id,
+             "addr:housenumber", number, lat, lon, ADDRESS_RANK,
+             (tags.get("addr:city") or "").strip() or None),
+        )
+
     def _take(self, osm_type, osm_id, tags, lat, lon):
+        if self.want_addresses:
+            self._address(osm_type, osm_id, tags, lat, lon)
+
         name = (tags.get("name") or "").strip()
         if not name:
             return
@@ -225,6 +266,11 @@ def main(argv=None):
     ap.add_argument("--state", default=None, help="wojewodztwo/region do opisu wyniku")
     ap.add_argument("--country", default=None, help="kraj do opisu wyniku")
     ap.add_argument("--index", default="flex_mem", help="indeks lokalizacji pyosmium")
+    ap.add_argument(
+        "--addresses",
+        action="store_true",
+        help="indeksuj numery domow (kind=address). Baza rosnie kilkukrotnie",
+    )
     opts = ap.parse_args(argv)
 
     if not os.path.exists(opts.input):
@@ -232,7 +278,7 @@ def main(argv=None):
 
     t0 = time.time()
     print("==> Czytam %s" % opts.input, flush=True)
-    handler = Collector()
+    handler = Collector(addresses=opts.addresses)
     handler.apply_file(opts.input, locations=True, idx=opts.index)
 
     grid = PlaceGrid(handler.places)
@@ -279,6 +325,13 @@ def main(argv=None):
         add(name, kind, osm_type, osm_id, key, value, lat, lon, rank,
             grid.nearest(lat, lon), None)
 
+    for row in handler.addresses.values():
+        name, kind, osm_type, osm_id, key, value, lat, lon, rank, city = row
+        # `addr:city` bije siatke: tag jest tym, co wpisal mapujacy na
+        # miejscu, a siatka tylko zgaduje po odleglosci.
+        add(name, kind, osm_type, osm_id, key, value, lat, lon, rank,
+            city or grid.nearest(lat, lon), None)
+
     db.executemany(
         "INSERT INTO place (id, name, kind, osm_type, osm_id, osm_key, osm_value,"
         " lat, lon, rank, city, population) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -298,7 +351,8 @@ def main(argv=None):
             ("state", opts.state or ""),
             ("country", opts.country or ""),
             ("attribution", "(c) OpenStreetMap contributors, ODbL"),
-            ("schema_version", "1"),
+            # Wersja 2: doszedl `kind='address'` (za flaga --addresses).
+            ("schema_version", "2"),
         ],
     )
     db.commit()

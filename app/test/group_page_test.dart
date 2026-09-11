@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart';
+import 'package:moto_router/src/data/instance_config.dart';
 import 'package:moto_router/src/group/group_controller.dart';
 import 'package:moto_router/src/group/group_invites.dart';
 import 'package:moto_router/src/group/group_page.dart';
+import 'package:moto_router/src/text/pl_phrases.dart';
 import 'package:moto_router/src/navigation/position_source.dart';
 import 'package:moto_router/src/ui/ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -64,6 +66,7 @@ Future<(GroupController, _Transport, _Positions)> _pump(
   WidgetTester tester, {
   _Invites? invites,
   Future<void> Function()? onLeave,
+  PrivacyModel privacyModel = PrivacyModel.operatorEphemeral,
 }) async {
   final transport = _Transport();
   final positions = _Positions();
@@ -81,6 +84,7 @@ Future<(GroupController, _Transport, _Positions)> _pump(
     home: GroupPage(
       controller: controller,
       invite: _invite,
+      privacyModel: privacyModel,
       invites: invites ?? const GroupInvites(),
       onLeave: onLeave,
     ),
@@ -176,6 +180,23 @@ void main() {
       (tester) async {
     final (controller, _, _) = await _pump(tester);
     expect(find.textContaining('przy zgaszonym ekranie'), findsOneWidget);
+    controller.dispose();
+  });
+
+  testWidgets('referencyjna instancja — stanowcze copy prywatności',
+      (tester) async {
+    final (controller, _, _) = await _pump(
+      tester,
+      privacyModel: PrivacyModel.referenceEphemeral,
+    );
+    expect(find.text(PlStatusPhrases.groupPrivacyReference), findsOneWidget);
+    controller.dispose();
+  });
+
+  testWidgets('instancja operatora — deklaratywne copy prywatności',
+      (tester) async {
+    final (controller, _, _) = await _pump(tester);
+    expect(find.text(PlStatusPhrases.groupPrivacyOperator), findsOneWidget);
     controller.dispose();
   });
 }

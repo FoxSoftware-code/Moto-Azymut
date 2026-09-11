@@ -4,8 +4,11 @@ import 'dart:math' as math;
 import '../geo.dart';
 import '../models.dart';
 import '../polyline.dart';
+import 'blocked_area.dart';
 import 'profiles.dart';
+import 'route_details.dart';
 import 'routing_provider.dart';
+import 'routing_reason.dart';
 
 /// Routing przez GraphHoppera na instancji użytkownika.
 ///
@@ -51,14 +54,15 @@ class RemoteGraphHopper implements RoutingProvider {
     List<Waypoint> points,
     RouteProfile profile, {
     ProfileTuning tuning = ProfileTuning.neutral,
+    List<BlockedArea> blockedAreas = const [],
   }) async {
     if (points.length < 2) {
       throw RoutingException(
         RoutingErrorKind.pointNotFound,
-        'Trasa potrzebuje co najmniej dwóch punktów.',
+        const TooFewPoints(),
       );
     }
-    final body = _baseRequest(profile, tuning)
+    final body = _baseRequest(profile, tuning, blockedAreas)
       ..['points'] = [
         for (final w in points) [w.position.lon, w.position.lat],
       ];
@@ -67,10 +71,44 @@ class RemoteGraphHopper implements RoutingProvider {
     if (paths is! List || paths.isEmpty) {
       throw RoutingException(
         RoutingErrorKind.noConnection,
-        'Silnik nie zwrócił żadnej trasy.',
+        const NoRouteReturned(),
       );
     }
     return _parsePath(paths.first as Map<String, Object?>, profile.id);
+  }
+
+  @override
+  Future<List<Route>> alternatives(
+    List<Waypoint> points,
+    RouteProfile profile, {
+    ProfileTuning tuning = ProfileTuning.neutral,
+    List<BlockedArea> blockedAreas = const [],
+    int maxPaths = 3,
+  }) async {
+    if (points.length < 2) {
+      throw RoutingException(
+        RoutingErrorKind.pointNotFound,
+        const TooFewPoints(),
+      );
+    }
+    final body = _baseRequest(profile, tuning, blockedAreas)
+      ..['points'] = [
+        for (final w in points) [w.position.lon, w.position.lat],
+      ]
+      ..['algorithm'] = 'alternative_route'
+      ..['alternative_route.max_paths'] = maxPaths.clamp(2, 5);
+    final json = await _post(body);
+    final paths = json['paths'];
+    if (paths is! List || paths.isEmpty) {
+      throw RoutingException(
+        RoutingErrorKind.noConnection,
+        const NoRouteReturned(),
+      );
+    }
+    return [
+      for (final p in paths)
+        _parsePath(p as Map<String, Object?>, profile.id),
+    ];
   }
 
   @override
@@ -84,7 +122,7 @@ class RemoteGraphHopper implements RoutingProvider {
     // Wbudowany round_trip GraphHoppera jest fallbackiem — bierze losowe
     // punkty na okręgu bez oglądania się na krętość. Właściwy generator
     // (LoopPlanner) snapuje do korytarzy z bazy i ocenia warianty.
-    final body = _baseRequest(profile, tuning)
+    final body = _baseRequest(profile, tuning, const [])
       ..['points'] = [
         [start.lon, start.lat]
       ]
@@ -97,7 +135,7 @@ class RemoteGraphHopper implements RoutingProvider {
     if (paths is! List || paths.isEmpty) {
       throw RoutingException(
         RoutingErrorKind.noConnection,
-        'Nie udało się ułożyć pętli z tego miejsca.',
+        const RoundTripFailed(),
       );
     }
     return [
@@ -106,21 +144,30 @@ class RemoteGraphHopper implements RoutingProvider {
     ];
   }
 
-  Map<String, Object?> _baseRequest(RouteProfile profile, ProfileTuning tuning) => {
-        'profile': serverProfile,
-        'locale': locale,
-        'points_encoded': true,
-        'elevation': elevation,
-        'instructions': true,
-        'calc_points': true,
-        // Bez tego serwer policzy trasę wagami zamrożonymi przy imporcie
-        // i custom model zostanie zignorowany.
-        'ch.disable': true,
-        // road_class jest potrzebny do oceny wariantów pętli; bez tego
-        // scoring nie widzi, że „kręta” trasa idzie DK7.
-        'details': const ['road_class'],
-        'custom_model': profile.customModel(tuning),
-      };
+  Map<String, Object?> _baseRequest(
+    RouteProfile profile,
+    ProfileTuning tuning,
+    List<BlockedArea> blockedAreas,
+  ) {
+    final model = BlockedArea.mergeIntoModel(
+      profile.customModel(tuning),
+      blockedAreas,
+    );
+    return {
+      'profile': serverProfile,
+      'locale': locale,
+      'points_encoded': true,
+      'elevation': elevation,
+      'instructions': true,
+      'calc_points': true,
+      // Bez tego serwer policzy trasę wagami zamrożonymi przy imporcie
+      // i custom model zostanie zignorowany.
+      'ch.disable': true,
+      // road_class — scoring pętli; surface i max_speed — warstwa trasy i HUD.
+      'details': const ['road_class', 'surface', 'max_speed'],
+      'custom_model': model,
+    };
+  }
 
   Future<Map<String, Object?>> _post(Map<String, Object?> body) async {
     final url = baseUrl.replace(
@@ -137,7 +184,7 @@ class RemoteGraphHopper implements RoutingProvider {
     } on Object catch (e) {
       throw RoutingException(
         RoutingErrorKind.network,
-        'Brak połączenia z instancją ($url).',
+        InstanceUnreachable(url),
         details: e,
       );
     }
@@ -148,8 +195,7 @@ class RemoteGraphHopper implements RoutingProvider {
     } on Object catch (e) {
       throw RoutingException(
         RoutingErrorKind.server,
-        'Instancja odpowiedziała czymś, co nie jest odpowiedzią routingu '
-        '(HTTP ${reply.statusCode}).',
+        NotRoutingResponse(reply.statusCode),
         details: e,
       );
     }
@@ -162,7 +208,9 @@ class RemoteGraphHopper implements RoutingProvider {
   /// podpowiedź, żeby dociągnąć sąsiednie województwo, a nie błąd sieci.
   RoutingException _errorFrom(Map<String, Object?> json, int status) {
     final hints = json['hints'];
-    final message = (json['message'] as String?) ?? 'Błąd silnika routingu.';
+    // Surowa treść od silnika. Nie jest tłumaczona i nie ma być — to jedyny
+    // ślad po nieznanym błędzie, a zgadnięta kategoria byłaby gorsza.
+    final message = json['message'] as String?;
     if (hints is List) {
       for (final h in hints) {
         if (h is! Map) continue;
@@ -171,28 +219,21 @@ class RemoteGraphHopper implements RoutingProvider {
         if (details.contains('PointOutOfBoundsException')) {
           return RoutingException(
             RoutingErrorKind.pointOutOfBounds,
-            idx == null
-                ? 'Punkt leży poza pobranym regionem.'
-                : 'Punkt ${idx + 1} leży poza pobranym regionem — '
-                    'pobierz sąsiedni region i spróbuj ponownie.',
+            PointOutOfRegion(idx),
             details: details,
           );
         }
         if (details.contains('PointNotFoundException')) {
           return RoutingException(
             RoutingErrorKind.pointNotFound,
-            idx == null
-                ? 'Nie znalazłem drogi w pobliżu punktu.'
-                : 'Punkt ${idx + 1} nie ma w pobliżu drogi przejezdnej '
-                    'tym profilem.',
+            PointOffRoad(idx),
             details: details,
           );
         }
         if (details.contains('ConnectionNotFound')) {
           return RoutingException(
             RoutingErrorKind.noConnection,
-            'Nie ma połączenia między punktami przy tym profilu. '
-            'Poluzuj profil albo przesuń punkt.',
+            const NoConnectionForProfile(),
             details: details,
           );
         }
@@ -200,7 +241,7 @@ class RemoteGraphHopper implements RoutingProvider {
     }
     return RoutingException(
       status >= 500 ? RoutingErrorKind.server : RoutingErrorKind.unknown,
-      message,
+      EngineRejected(message),
       details: json,
     );
   }
@@ -218,9 +259,10 @@ class RemoteGraphHopper implements RoutingProvider {
     } else {
       throw RoutingException(
         RoutingErrorKind.server,
-        'Odpowiedź bez geometrii trasy.',
+        const ResponseWithoutGeometry(),
       );
     }
+    final detailsRaw = path['details'];
     return Route(
       points: pts,
       distanceM: (path['distance'] as num?)?.toDouble() ?? pathLength(pts),
@@ -229,7 +271,8 @@ class RemoteGraphHopper implements RoutingProvider {
       descendM: (path['descend'] as num?)?.toDouble(),
       profileId: profileId,
       instructions: _parseInstructions(path['instructions']),
-      majorRoadShare: _majorRoadShare(path['details'], pts),
+      majorRoadShare: _majorRoadShare(detailsRaw, pts),
+      details: parseRouteDetails(detailsRaw, pts),
       // Trasa z instancji. UI nie musi o tym nic mówić - to jest stan
       // domyslny - ale bez tego pola nie odroznilby jej od offline'owej.
       source: const RouteSource(engine: 'graphhopper', offline: false),
@@ -244,8 +287,7 @@ class RemoteGraphHopper implements RoutingProvider {
     // zamiast rysować trasę przez pół Europy.
     throw RoutingException(
       RoutingErrorKind.server,
-      'Geometria z instancji nie daje się odczytać. Sprawdź, czy instancja '
-      'ma dane wysokościowe zgodne z ustawieniem aplikacji.',
+      const ElevationMismatch(),
     );
   }
 

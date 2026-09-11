@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -8,16 +9,24 @@ import 'package:latlong2/latlong.dart' as fm;
 import 'package:moto_core/moto_core.dart' as core;
 
 import '../data/instance_config.dart';
+import '../data/route_library_store.dart';
+import '../data/track_store.dart';
+import '../track/track_recording_controller.dart';
+import 'explorer_layer.dart';
+import 'track_sheets.dart';
 import '../group/group_controller.dart';
 import '../map/map_style.dart';
+import '../text/pl_phrases.dart';
 import '../ui/ui.dart';
 import '../navigation/navigation_controller.dart';
 import '../navigation/navigation_page.dart';
 import '../navigation/position_source.dart';
 import '../navigation/tts_speaker.dart';
+import 'library_sheets.dart';
 import 'planner_model.dart';
 import 'planner_overlays.dart';
 import 'planner_sheet.dart';
+import 'poi_layer.dart';
 import 'route_export.dart';
 import 'sheets.dart';
 
@@ -54,10 +63,38 @@ class PlannerPage extends StatefulWidget {
     this.incomingLinks,
     this.group,
     this.onOpenGroup,
+    this.offline = false,
+    this.reconnecting = false,
+    this.onReconnect,
+    this.elevation,
+    this.routeLibrary,
+    this.poiLayer,
+    this.poiCategories = const [],
+    this.poiMap = false,
+    this.onPoiMap,
+    this.onPoiCategories,
+    this.fuelRangeKm = 0,
+    this.onFuelRangeKm,
+    this.trackStore,
+    this.explorerLayer,
+    this.explorerMap = false,
+    this.onExplorerMap,
+    this.trackRecording,
   });
 
   final PlannerModel model;
   final InstanceConfig instance;
+
+  /// Czy zdolności instancji znamy z pamięci, a nie z odpowiedzi serwera.
+  /// Widoczne przy nazwie instancji, bo to ona odpowiada na pytanie „skąd
+  /// biorą się trasy".
+  final bool offline;
+
+  /// Trwa próba powrotu na instancję.
+  final bool reconnecting;
+
+  /// Ręczny powrót na instancję. `null`, gdy nie ma po co — jesteśmy online.
+  final VoidCallback? onReconnect;
   final VoidCallback? onOpenSettings;
 
   /// Wejście do ustawień warstwy AI. `null`, gdy nie ma czego ustawiać
@@ -137,6 +174,36 @@ class PlannerPage extends StatefulWidget {
   /// skąd ich brać — wtedy zostaje wklejanie ręczne spod zębatki.
   final Stream<String>? incomingLinks;
 
+  /// Raster wysokości z pobranego regionu — do profilu w arkuszu.
+  final core.ElevationSource? elevation;
+
+  /// Lokalna biblioteka tras na telefonie.
+  final RouteLibraryStore? routeLibrary;
+
+  /// Warstwa POI z instancji. `null`, gdy instancja nie ma `/poi`.
+  final PoiLayerController? poiLayer;
+
+  /// Kategorie dostępne na tej instancji.
+  final List<String> poiCategories;
+  final bool poiMap;
+  final ValueChanged<bool>? onPoiMap;
+  final ValueChanged<Set<String>>? onPoiCategories;
+
+  /// Zasięg baku w km. Zero = bez ostrzeżeń wzdłuż trasy.
+  final double fuelRangeKm;
+  final ValueChanged<double>? onFuelRangeKm;
+
+  /// Lokalne nagrania przejazdów.
+  final TrackStore? trackStore;
+
+  /// Warstwa Odkrywcy — ślady i mgła siatki.
+  final ExplorerLayerController? explorerLayer;
+  final bool explorerMap;
+  final ValueChanged<bool>? onExplorerMap;
+
+  /// Współdzielony kontroler nagrywania (planer i nawigacja).
+  final TrackRecordingController? trackRecording;
+
   @override
   State<PlannerPage> createState() => _PlannerPageState();
 }
@@ -170,13 +237,27 @@ class _PlannerPageState extends State<PlannerPage> {
   core.LatLng? _here;
   bool _locating = false;
 
+  /// Obrót mapy dwoma palcami — do pokazania kompasu „północ u góry".
+  double _mapRotation = 0;
+
   PlannerModel get model => widget.model;
 
   /// Nakładka jest widoczna tylko wtedy, gdy jest co pokazać. Włączony
   /// przełącznik z instancją bez kafli krętości nie rysuje pustki.
   bool get _curvyOn => widget.curvyMap && widget.curvyStyle != null;
 
+  bool get _poiOn => widget.poiMap && widget.poiLayer != null;
+
+  bool get _explorerOn =>
+      widget.explorerMap && widget.explorerLayer != null;
+
+  VoidCallback? _poiListener;
+  VoidCallback? _explorerListener;
+  VoidCallback? _recordingListener;
   StreamSubscription<String>? _linkSub;
+
+  /// Tap na trasę blokuje odcinek zamiast dodawać punkt.
+  bool _blockMode = false;
 
   /// Karta z opisem od warstwy AI bywa zamknięta ręcznie — bo zasłania
   /// mapę, a przeczytać wystarczy raz. Kolejne planowanie ją przywraca.
@@ -191,11 +272,38 @@ class _PlannerPageState extends State<PlannerPage> {
     super.initState();
     model.addListener(_onModelChanged);
     _linkSub = widget.incomingLinks?.listen(openSharedLink);
+    _attachPoiLayer(widget.poiLayer);
+    _attachExplorerLayer(widget.explorerLayer);
+    _attachRecording(widget.trackRecording);
+    if (_poiOn && _mapReady) {
+      _refreshPoiLayer();
+    }
   }
 
   @override
   void didUpdateWidget(PlannerPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.poiLayer, widget.poiLayer)) {
+      _detachPoiLayer(oldWidget.poiLayer);
+      _attachPoiLayer(widget.poiLayer);
+    }
+    if (!oldWidget.poiMap && widget.poiMap) {
+      _refreshPoiLayer();
+    }
+    if (oldWidget.poiMap && !widget.poiMap) {
+      widget.poiLayer?.clear();
+    }
+    if (!identical(oldWidget.explorerLayer, widget.explorerLayer)) {
+      _detachExplorerLayer(oldWidget.explorerLayer);
+      _attachExplorerLayer(widget.explorerLayer);
+    }
+    if (!oldWidget.explorerMap && widget.explorerMap) {
+      _refreshExplorerViewport();
+    }
+    if (!identical(oldWidget.trackRecording, widget.trackRecording)) {
+      _detachRecording(oldWidget.trackRecording);
+      _attachRecording(widget.trackRecording);
+    }
     // Warstwa dojeżdża po starcie, a przełącznik ostrzeżeń zmienia to,
     // co wolno pokazać - jedno i drugie wymaga przeliczenia.
     if (!identical(oldWidget.hazards, widget.hazards) ||
@@ -212,9 +320,75 @@ class _PlannerPageState extends State<PlannerPage> {
   void dispose() {
     model.removeListener(_onModelChanged);
     _linkSub?.cancel();
+    _detachPoiLayer(widget.poiLayer);
+    _detachExplorerLayer(widget.explorerLayer);
+    _detachRecording(widget.trackRecording);
     _sheet.dispose();
     _sheetPixels.dispose();
     super.dispose();
+  }
+
+  void _attachPoiLayer(PoiLayerController? layer) {
+    if (layer == null) return;
+    _poiListener ??= () {
+      if (mounted) setState(() {});
+    };
+    layer.addListener(_poiListener!);
+  }
+
+  void _detachPoiLayer(PoiLayerController? layer) {
+    if (layer == null || _poiListener == null) return;
+    layer.removeListener(_poiListener!);
+  }
+
+  void _attachExplorerLayer(ExplorerLayerController? layer) {
+    if (layer == null) return;
+    _explorerListener ??= () {
+      if (mounted) setState(() {});
+    };
+    layer.addListener(_explorerListener!);
+  }
+
+  void _detachExplorerLayer(ExplorerLayerController? layer) {
+    if (layer == null || _explorerListener == null) return;
+    layer.removeListener(_explorerListener!);
+  }
+
+  void _attachRecording(TrackRecordingController? recording) {
+    if (recording == null) return;
+    _recordingListener ??= () {
+      if (mounted) setState(() {});
+    };
+    recording.addListener(_recordingListener!);
+  }
+
+  void _detachRecording(TrackRecordingController? recording) {
+    if (recording == null || _recordingListener == null) return;
+    recording.removeListener(_recordingListener!);
+  }
+
+  void _refreshExplorerViewport() {
+    final layer = widget.explorerLayer;
+    if (!_explorerOn || layer == null || !_mapReady) return;
+    layer.updateViewport(_map.camera);
+  }
+
+  Future<void> _openTracks() async {
+    final store = widget.trackStore;
+    if (store == null) return;
+    await showTrackListSheet(
+      context,
+      store: store,
+      recording: widget.trackRecording,
+      onChanged: widget.explorerLayer?.onStoreChanged,
+    );
+  }
+
+  void _refreshPoiLayer() {
+    final layer = widget.poiLayer;
+    if (!_poiOn || layer == null || !_mapReady) return;
+    final center = _here ?? _toCore(_map.camera.center);
+    layer.scheduleRefresh(center);
   }
 
   /// Ustawia kadr na obszar, dla ktorego instancja ma dane.
@@ -262,10 +436,61 @@ class _PlannerPageState extends State<PlannerPage> {
   /// miejsce dla punktu wybranego w arkuszu.
   void _onMapTap(core.LatLng position) {
     final moving = _movingIndex;
-    if (moving == null) {
-      _addWaypoint(position);
-    } else {
+    if (moving != null) {
       _moveWaypoint(moving, position);
+      return;
+    }
+    if (_blockMode && model.route != null) {
+      model.blockSegmentNear(position);
+      if (model.blockedAreas.isNotEmpty) {
+        unawaited(_calculate());
+      }
+      return;
+    }
+    _addWaypoint(position);
+  }
+
+  Future<void> _configureFuelRange() async {
+    var km = widget.fuelRangeKm > 0 ? widget.fuelRangeKm : 250.0;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: const Text('Zasięg baku'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('${km.round()} km'),
+              Slider(
+                value: km,
+                min: 0,
+                max: 500,
+                divisions: 50,
+                label: km <= 0 ? 'wył.' : '${km.round()} km',
+                onChanged: (v) => setState(() => km = v),
+              ),
+              const Text(
+                'Zero wyłącza ostrzeżenia. Inaczej sprawdzamy stacje '
+                'wzdłuż trasy.',
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Anuluj'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Zapisz'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok == true && mounted) {
+      widget.onFuelRangeKm?.call(km);
+      setState(() {});
     }
   }
 
@@ -331,15 +556,28 @@ class _PlannerPageState extends State<PlannerPage> {
   /// Wynik jest **pamiętany**, bo przypięcie tysiąca punktów do trasy
   /// o kilku tysiącach wierzchołków to robota na miliony działań. Liczona
   /// w każdej klatce potrafiła zawiesić aplikację (ANR na emulatorze).
-  List<core.Hazard> _routeHazards = const [];
+  List<core.HazardOnRoute> _routeHazardHits = const [];
   core.Route? _hazardsComputedFor;
   bool _hazardsComputedWithEnforcement = true;
+  final Set<String> _hiddenHazardKeys = {};
+
+  List<core.Hazard> get _routeHazards => [
+        for (final hit in _visibleHazardHits) hit.hazard,
+      ];
+
+  List<core.HazardOnRoute> get _visibleHazardHits => [
+        for (final hit in _routeHazardHits)
+          if (!_hiddenHazardKeys.contains(_hazardKey(hit.hazard))) hit,
+      ];
+
+  String _hazardKey(core.Hazard h) =>
+      '${h.kind.name}:${h.position.lat}:${h.position.lon}';
 
   void _recomputeHazards() {
     final route = model.route;
     if (route == null) {
       _hazardsComputedFor = null;
-      _routeHazards = const [];
+      _routeHazardHits = const [];
       return;
     }
     if (identical(route, _hazardsComputedFor) &&
@@ -348,9 +586,9 @@ class _PlannerPageState extends State<PlannerPage> {
     }
     _hazardsComputedFor = route;
     _hazardsComputedWithEnforcement = widget.enforcementWarnings;
-    _routeHazards = [
-      for (final h in core.hazardsAlongRoute(route, _allowedHazards)) h.hazard,
-    ];
+    _hiddenHazardKeys.clear();
+    _routeHazardHits =
+        core.hazardsAlongRoute(route, _allowedHazards);
   }
 
   fm.LatLng _toMap(core.LatLng p) => fm.LatLng(p.lat, p.lon);
@@ -373,7 +611,8 @@ class _PlannerPageState extends State<PlannerPage> {
     // w jednym punkcie (na krótkim ekranie znaczniki nakładały się wtedy
     // na siebie). Sto pikseli to minimum, w którym trasę jeszcze widać.
     final bottom = math.min(sheet + 24, height - 100 - top);
-    return EdgeInsets.fromLTRB(32, top, 32, math.max(bottom, 0));
+    final right = _phoneLayout ? 72.0 : 32.0;
+    return EdgeInsets.fromLTRB(32, top, right, math.max(bottom, 0));
   }
 
   void _fitRoute(core.Route route) {
@@ -390,9 +629,16 @@ class _PlannerPageState extends State<PlannerPage> {
     if (!mounted) return;
     final route = model.route;
     if (ok && route != null) {
-      _revealSheet();
-      _fitRoute(route);
+      await _rememberRoute(starred: false);
+      await _revealSheet();
+      if (!mounted) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _fitRoute(route);
+      });
       _warnAboutCoverage(route);
+      if (model.waypoints.length == 2 && !model.isLoop) {
+        unawaited(model.calculateAlternatives());
+      }
     }
     // Bledu nie pokazujemy SnackBarem: siedzi w arkuszu, przy przycisku,
     // ktorego dotyczy, i nie znika po trzech sekundach.
@@ -450,6 +696,32 @@ class _PlannerPageState extends State<PlannerPage> {
     _map.move(camera.center, (camera.zoom + delta).clamp(3.0, 18.0));
   }
 
+  void _onMapEvent(MapEvent event) {
+    if (event.source == MapEventSource.mapController) return;
+    if (event is! MapEventWithMove || event is MapEventNonRotatedSizeChange) {
+      return;
+    }
+    final rotation = _map.camera.rotation;
+    if ((rotation - _mapRotation).abs() > 0.5) {
+      setState(() => _mapRotation = rotation);
+    }
+    if (_poiOn) {
+      _refreshPoiLayer();
+    }
+    if (_explorerOn) {
+      _refreshExplorerViewport();
+    }
+  }
+
+  void _resetNorth() {
+    if (!_mapReady) return;
+    _map.rotate(0);
+    setState(() => _mapRotation = 0);
+  }
+
+  bool get _phoneLayout =>
+      MediaQuery.sizeOf(context).shortestSide < 600;
+
   /// Pętla w stylu „wyjeżdżam sprzed domu i wracam pod dom”. Start bierzemy
   /// z GPS-u, a gdy go nie ma — z pierwszego postawionego punktu. Środek
   /// ekranu jest ostatecznością i wtedy trzeba to napisać wprost.
@@ -470,16 +742,25 @@ class _PlannerPageState extends State<PlannerPage> {
       placesAvailable: model.places != null,
     );
     if (wybor == null || !mounted) return;
-    final ok = await model.planLoop(
-      start: source.$1,
-      distanceM: wybor.km * 1000,
-      anchors: wybor.anchors,
-    );
+    final ok = wybor.byTime
+        ? await model.planLoopByDuration(
+            start: source.$1,
+            durationS: ((wybor.hours ?? 3) * 3600).round(),
+            anchors: wybor.anchors,
+          )
+        : await model.planLoop(
+            start: source.$1,
+            distanceM: (wybor.km ?? 100) * 1000,
+            anchors: wybor.anchors,
+          );
     if (!mounted) return;
     final route = model.route;
     if (ok && route != null) {
-      _revealSheet();
-      _fitRoute(route);
+      await _revealSheet();
+      if (!mounted) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _fitRoute(route);
+      });
       _warnAboutCoverage(route);
     }
     // Ostrzeżenie generatora („ułożone bez bazy korytarzy”) pokazuje sam
@@ -495,6 +776,12 @@ class _PlannerPageState extends State<PlannerPage> {
     if (route != null) _fitRoute(route);
   }
 
+  void _selectAlternative(int index) {
+    model.selectAlternative(index);
+    final route = model.route;
+    if (route != null) _fitRoute(route);
+  }
+
   /// Trasa wychodząca poza pobrane regiony. Bez zasięgu skończy się na
   /// białej mapie, więc lepiej powiedzieć to teraz, przy komputerze albo
   /// przy kawie, niż na drodze.
@@ -502,19 +789,20 @@ class _PlannerPageState extends State<PlannerPage> {
     if (widget.offlineRegions.isEmpty) return;
     final result =
         const core.RegionCoverage().check(route.points, widget.offlineRegions);
-    setState(() => _coverageWarning = result.message);
+    setState(() => _coverageWarning = PlStatusPhrases.coverage(result));
   }
 
   /// Przeliczenie w trakcie jazdy: od bieżącej pozycji do mety, przez
   /// te punkty pośrednie, których jeszcze nie minęliśmy.
-  Future<core.Route?> _reroute(core.LatLng from) async {
-    final remaining = model.waypoints.length <= 2
-        ? [model.waypoints.last]
-        : model.waypoints.sublist(1);
+  Future<core.Route?> _reroute(
+    core.LatLng from,
+    List<core.Waypoint> remaining,
+  ) async {
     return model.routing.route(
       [core.Waypoint(from, kind: core.WaypointKind.start), ...remaining],
       model.effectiveProfile,
       tuning: model.tuning,
+      blockedAreas: model.blockedAreas,
     );
   }
 
@@ -532,11 +820,13 @@ class _PlannerPageState extends State<PlannerPage> {
     unawaited(widget.backgroundLocation.setActive(true));
     final controller = NavigationController(
       route: route,
+      waypoints: model.waypoints,
       positions: widget.positions,
       speaker: TtsSpeaker(),
       onReroute: _reroute,
       hazards: _allowedHazards,
     );
+    widget.trackRecording?.holdBackground();
     await Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => NavigationPage(
         controller: controller,
@@ -544,8 +834,11 @@ class _PlannerPageState extends State<PlannerPage> {
         attribution: widget.instance.attribution,
         palette: widget.palette,
         group: widget.group,
+        trackRecording: widget.trackRecording,
+        trackStore: widget.trackStore,
       ),
     ));
+    widget.trackRecording?.releaseBackground();
     // Grupa trzyma usługę dalej na własny rachunek — wyłączenie jej tutaj
     // wygasiłoby kolegom nasz znacznik zaraz po dojechaniu do celu.
     if (widget.group == null) {
@@ -582,7 +875,7 @@ class _PlannerPageState extends State<PlannerPage> {
             ),
             const SizedBox(height: 12),
             Text(
-              'Współrzędne biorą się z bazy instancji, trasę liczy silnik. '
+              'Współrzędne biorą się z mapy miejsc, trasę liczy silnik. '
               'Model układa tylko zamówienie i opis.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
@@ -609,8 +902,11 @@ class _PlannerPageState extends State<PlannerPage> {
     if (!mounted) return;
     final route = model.route;
     if (ok && route != null) {
-      _revealSheet();
-      _fitRoute(route);
+      await _revealSheet();
+      if (!mounted) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _fitRoute(route);
+      });
       _warnAboutCoverage(route);
     }
   }
@@ -698,6 +994,110 @@ class _PlannerPageState extends State<PlannerPage> {
   /// Wczytuje plan z linku i pokazuje go na mapie. Trasy **nie liczy** —
   /// link potrafi przyjść w tunelu, a punkty na mapie są warte więcej niż
   /// komunikat o zerwanej sieci.
+  Future<void> _rememberRoute({required bool starred}) async {
+    final library = widget.routeLibrary;
+    if (library == null) return;
+    final saved = model.toSavedRoute(id: newRouteId(), starred: starred);
+    if (saved == null) return;
+    await library.save(saved);
+  }
+
+  Future<void> _openLibrary() async {
+    final library = widget.routeLibrary;
+    if (library == null) return;
+    await showRouteLibrarySheet(
+      context,
+      library: library,
+      model: model,
+      onLoad: _loadSavedRoute,
+      onImportGpx: _importGpx,
+      onOpenLink: _openLinkDialog,
+    );
+  }
+
+  void _loadSavedRoute(core.SavedRoute saved) {
+    model.applySavedRoute(saved);
+    if (_mapReady && saved.waypoints.isNotEmpty) {
+      _map.fitCamera(CameraFit.bounds(
+        bounds: LatLngBounds.fromPoints(
+          [for (final w in saved.waypoints) _toMap(w.position)],
+        ),
+        padding: _kadrPadding(context),
+      ));
+    }
+    final route = model.route;
+    if (route != null) {
+      unawaited(_revealSheet());
+      _warnAboutCoverage(route);
+    } else if (model.canRoute) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Trasa wczytana. Naciśnij „Przelicz”, jeśli chcesz ją odświeżyć.'),
+      ));
+    }
+  }
+
+  Future<void> _importGpx() async {
+    final mode = await showGpxImportSheet(context);
+    if (mode == null || !mounted) return;
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['gpx'],
+      withData: true,
+    );
+    if (!mounted) return;
+    final bytes = picked?.files.singleOrNull?.bytes;
+    if (bytes == null) return;
+    final xml = String.fromCharCodes(bytes);
+    try {
+      const importer = core.GpxImporter();
+      final doc = importer.parse(xml);
+      if (mode == GpxImportMode.plan) {
+        model.applyGpxPlan(doc, importer: importer);
+      } else {
+        model.applyGpxTrack(doc, importer: importer);
+      }
+    } on FormatException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+      return;
+    }
+    if (!mounted) return;
+    final points = model.waypoints;
+    if (_mapReady && points.isNotEmpty) {
+      _map.fitCamera(CameraFit.bounds(
+        bounds: LatLngBounds.fromPoints(
+          [for (final w in points) _toMap(w.position)],
+        ),
+        padding: _kadrPadding(context),
+      ));
+    }
+    if (mode == GpxImportMode.track && model.route != null) {
+      await _revealSheet();
+      _warnAboutCoverage(model.route!);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('GPX wczytany. Naciśnij „Przelicz”, jeśli to plan punktów.'),
+      ));
+    }
+  }
+
+  Future<void> _configurePoiLayer() async {
+    final layer = widget.poiLayer;
+    if (layer == null) return;
+    await showPoiLayerSheet(
+      context,
+      selected: layer.enabledCategories,
+      available: widget.poiCategories,
+      onChanged: (categories) {
+        layer.setCategories(categories);
+        widget.onPoiCategories?.call(categories);
+        _refreshPoiLayer();
+      },
+    );
+  }
+
   void openSharedLink(String text) {
     final plan = core.SharedPlan.tryParse(text);
     if (plan == null) {
@@ -783,12 +1183,31 @@ class _PlannerPageState extends State<PlannerPage> {
 
   /// Arkusz sam wjeżdża tam, gdzie jest co pokazać: po policzeniu trasy
   /// w stan średni (podsumowanie i „Jedź”), a nie zostaje złożony.
-  void _revealSheet() {
+  Future<void> _revealSheet() async {
     if (!_sheet.isAttached) return;
     final snaps = _snaps(context);
     if (_sheet.size >= snaps.mid - 0.01) return;
-    _sheet.animateTo(snaps.mid,
+    await _sheet.animateTo(snaps.mid,
         duration: MotoMotion.slow, curve: MotoMotion.curve);
+  }
+
+  Future<void> _openRouteHazards() async {
+    final hits = _visibleHazardHits;
+    if (hits.isEmpty) return;
+    await showRouteHazardsSheet(
+      context,
+      hazards: hits,
+      onShowOnMap: (hazard) {
+        if (_mapReady) {
+          _map.move(_toMap(hazard.position), 14);
+        }
+        unawaited(showHazardSheet(context, hazard,
+            attribution: widget.hazardAttribution));
+      },
+      onHide: (hazard) {
+        setState(() => _hiddenHazardKeys.add(_hazardKey(hazard)));
+      },
+    );
   }
 
   @override
@@ -831,18 +1250,58 @@ class _PlannerPageState extends State<PlannerPage> {
                   ),
                   const SizedBox(height: MotoSpace.sm),
                 ],
-                MapButton(
-                  icon: Icons.add,
-                  tooltip: 'Przybliż',
-                  onPressed: () => _zoom(1),
-                ),
-                const SizedBox(height: MotoSpace.sm),
-                MapButton(
-                  icon: Icons.remove,
-                  tooltip: 'Oddal',
-                  onPressed: () => _zoom(-1),
-                ),
-                const SizedBox(height: MotoSpace.sm),
+                if (widget.poiLayer != null) ...[
+                  MapButton(
+                    icon: Icons.local_gas_station_outlined,
+                    tooltip: _poiOn ? 'Ukryj miejsca' : 'Pokaż miejsca',
+                    selected: _poiOn,
+                    onLongPress: _configurePoiLayer,
+                    onPressed: () => widget.onPoiMap?.call(!_poiOn),
+                  ),
+                  const SizedBox(height: MotoSpace.sm),
+                ],
+                if (widget.explorerLayer != null) ...[
+                  MapButton(
+                    icon: Icons.explore_outlined,
+                    tooltip: _explorerOn ? 'Ukryj Odkrywcę' : 'Pokaż Odkrywcę',
+                    selected: _explorerOn,
+                    onPressed: () => widget.onExplorerMap?.call(!_explorerOn),
+                  ),
+                  const SizedBox(height: MotoSpace.sm),
+                ],
+                if (route != null) ...[
+                  MapButton(
+                    icon: Icons.block,
+                    tooltip: _blockMode
+                        ? 'Dotknij trasy, by ją ominąć'
+                        : 'Blokuj odcinek trasy',
+                    selected: _blockMode,
+                    onPressed: () => setState(() => _blockMode = !_blockMode),
+                  ),
+                  const SizedBox(height: MotoSpace.sm),
+                ],
+                if (!_phoneLayout) ...[
+                  MapButton(
+                    icon: Icons.add,
+                    tooltip: 'Przybliż',
+                    onPressed: () => _zoom(1),
+                  ),
+                  const SizedBox(height: MotoSpace.sm),
+                  MapButton(
+                    icon: Icons.remove,
+                    tooltip: 'Oddal',
+                    onPressed: () => _zoom(-1),
+                  ),
+                  const SizedBox(height: MotoSpace.sm),
+                ],
+                if (_mapRotation.abs() > 1) ...[
+                  MapButton(
+                    icon: Icons.explore,
+                    tooltip: 'Północ u góry',
+                    onPressed: _resetNorth,
+                  ),
+                  const SizedBox(height: MotoSpace.sm),
+                ],
                 MapButton(
                   icon: _locating ? Icons.hourglass_top : Icons.my_location,
                   tooltip: 'Pokaż moją pozycję',
@@ -858,11 +1317,46 @@ class _PlannerPageState extends State<PlannerPage> {
               valueListenable: _sheetPixels,
               builder: (context, sheet, child) => Positioned(
                 left: MotoSpace.md,
-                right: 76,
                 bottom: _nadArkuszem(context, sheet) + MotoSpace.md,
                 child: child!,
               ),
               child: const CurvyLegend(),
+            ),
+
+          if (_explorerOn)
+            ValueListenableBuilder<double>(
+              key: const ValueKey('explorerLegend'),
+              valueListenable: _sheetPixels,
+              builder: (context, sheet, child) => Positioned(
+                left: MotoSpace.md,
+                bottom: _nadArkuszem(context, sheet) +
+                    MotoSpace.md +
+                    (_curvyOn ? 44 : 0),
+                child: child!,
+              ),
+              child: ExplorerLegend(
+                showFogHint: !(widget.explorerLayer?.showFog ?? true),
+              ),
+            ),
+
+          if (widget.trackRecording?.isActive ?? false)
+            Positioned(
+              key: const ValueKey('recordingChip'),
+              top: MediaQuery.paddingOf(context).top + 120,
+              left: 0,
+              right: 0,
+              child: Center(
+                child: ActionChip(
+                  avatar: const Icon(Icons.fiber_manual_record, size: 16),
+                  label: Text(
+                    'Nagrywanie… '
+                    '${(widget.trackRecording!.liveDistanceM / 1000).toStringAsFixed(1)} km',
+                  ),
+                  backgroundColor:
+                      Theme.of(context).colorScheme.errorContainer,
+                  onPressed: _openTracks,
+                ),
+              ),
             ),
 
           Positioned(
@@ -874,21 +1368,33 @@ class _PlannerPageState extends State<PlannerPage> {
               bottom: false,
               child: PlannerTopBar(
                 model: model,
-                instanceName: widget.instance.name,
+                offline: widget.offline,
+                reconnecting: widget.reconnecting,
+                onReconnect: widget.onReconnect,
                 onOpenSettings: widget.onOpenSettings,
                 onOpenRegions: widget.onOpenRegions,
                 onOpenOfflineRouting: widget.onOpenOfflineRouting,
                 onOpenAppearance: widget.onOpenAppearance,
-                onOpenLink: _openLinkDialog,
-                onOpenAi: widget.onOpenAi,
+                onOpenLibrary:
+                    widget.routeLibrary == null ? null : _openLibrary,
+                onOpenTracks:
+                    widget.trackStore == null ? null : _openTracks,
                 onOpenGroup: widget.onOpenGroup,
                 groupCount: widget.group?.riderCount,
                 onPlanWithAi: model.canPlanWithAi ? _planWithAi : null,
+                versionWarning: model.aiBlockReason,
                 enforcementWarnings: widget.enforcementWarnings,
                 onEnforcementWarnings:
                     widget.hazards.isEmpty ? null : widget.onEnforcementWarnings,
                 onSearch: widget.geocoder == null ? null : _search,
-                onOpenProfile: () => showProfileSheet(context, model),
+                onOpenProfile: () => showProfileSheet(
+                      context,
+                      model,
+                      onFuelRange: widget.onFuelRangeKm == null
+                          ? null
+                          : _configureFuelRange,
+                      onOpenAi: widget.onOpenAi,
+                    ),
                 onOpenAvoid: () => showAvoidSheet(context, model),
                 // Pętla nie wymaga zdolności `round_trip` po stronie silnika:
                 // LoopPlanner składa ją ze zwykłych zapytań o trasę.
@@ -979,9 +1485,11 @@ class _PlannerPageState extends State<PlannerPage> {
                           model: model,
                           scroll: scroll,
                           attribution: widget.instance.attribution,
-                          hazardCount: _routeHazards.length,
+                          hazardCount: _visibleHazardHits.length,
                           onCalculate: _calculate,
                           onOpenWaypoints: () => showWaypointSheet(context, model),
+                          onOpenHazards: _openRouteHazards,
+                          elevation: widget.elevation,
                           onNavigate: route == null ? null : _startNavigation,
                           onShare: route == null ? null : _share,
                           onSearch: widget.geocoder == null ? null : _search,
@@ -994,6 +1502,19 @@ class _PlannerPageState extends State<PlannerPage> {
                               setState(() => _coverageWarning = null),
                           aiVisible: _aiCard,
                           onCloseAi: () => setState(() => _aiCardClosed = true),
+                          onSelectAlternative: model.hasAlternatives
+                              ? _selectAlternative
+                              : null,
+                          fuelRangeKm: widget.fuelRangeKm,
+                          routePois: _poiOn
+                              ? widget.poiLayer?.pois ?? const []
+                              : const [],
+                          onClearBlocks: model.blockedAreas.isNotEmpty
+                              ? () {
+                                  model.clearBlockedAreas();
+                                  unawaited(_calculate());
+                                }
+                              : null,
                         ),
                       ),
                     ],
@@ -1026,6 +1547,7 @@ class _PlannerPageState extends State<PlannerPage> {
               ),
         initialCenter: const fm.LatLng(50.05, 19.94),
         initialZoom: 9,
+        onMapEvent: _onMapEvent,
         onTap: (_, point) => _onMapTap(_toCore(point)),
         // Gdy zasieg byl znany juz przy budowie, initialCameraFit zrobil
         // swoje. Gdy kafle dopiero leca - dopasowanie przyjdzie
@@ -1035,6 +1557,8 @@ class _PlannerPageState extends State<PlannerPage> {
           if (widget.mapStyle?.coverage != null) {
             _fittedToCoverage = true;
           }
+          _refreshPoiLayer();
+          _refreshExplorerViewport();
         },
       ),
       children: [
@@ -1044,6 +1568,16 @@ class _PlannerPageState extends State<PlannerPage> {
         // Krętość idzie NAD mapą, ale POD trasą: warstwa ma pomagać wybrać
         // drogę, a nie zasłaniać tej już wybranej.
         if (_curvyOn) widget.curvyStyle!.layer(brightness),
+        if (_explorerOn) ...[
+          ExplorerFogLayer(
+            cells: widget.explorerLayer?.fogCells ?? const [],
+            visible: widget.explorerLayer?.showFog ?? false,
+          ),
+          ExplorerTracksLayer(
+            lines: widget.explorerLayer?.trackLines ?? const [],
+            visible: true,
+          ),
+        ],
         if (route != null)
           _RysowanaTrasa(
             points: _mapPoints(route),
@@ -1051,6 +1585,7 @@ class _PlannerPageState extends State<PlannerPage> {
             // kto o nią poprosił, ten pyta „którędy kręto” — i ma dostać
             // odpowiedź także o trasie, nie tylko o drogach obok niej.
             runs: _curvyOn ? _kretosc(route) : const [],
+            surfaceRuns: _nawierzchnia(route),
           ),
         MarkerLayer(markers: _markers(context)),
       ],
@@ -1089,8 +1624,38 @@ class _PlannerPageState extends State<PlannerPage> {
   List<({List<fm.LatLng> points, core.CurvatureBand band})> _cachedRuns =
       const [];
 
-  List<Marker> _markers(BuildContext context) {
+  /// Odcinki nawierzchni z odpowiedzi silnika — kolor na linii trasy.
+  List<({List<fm.LatLng> points, core.SurfaceBand band})> _nawierzchnia(
+      core.Route route) {
+    final details = route.details;
+    if (details == null || details.surfaceRuns.isEmpty) return const [];
     return [
+      for (final run in details.surfaceRuns)
+        (
+          points: [for (final p in run.points) _toMap(p)],
+          band: run.band,
+        ),
+    ];
+  }
+
+  List<Marker> _markers(BuildContext context) {
+    final pois = _poiOn ? widget.poiLayer?.pois ?? const [] : const [];
+    return [
+      for (final poi in pois)
+        Marker(
+          point: _toMap(poi.position),
+          width: 28,
+          height: 28,
+          child: PoiMarker(
+            category: poi.category,
+            label: poi.label,
+            closedHint: core.OpeningHours.closedUntilMessage(
+              poi.tags['opening_hours'],
+              DateTime.now(),
+            ),
+            onTap: () => model.addWaypoint(poi.position, name: poi.label),
+          ),
+        ),
       for (final hazard in _routeHazards)
         Marker(
           point: _toMap(hazard.position),
@@ -1100,14 +1665,14 @@ class _PlannerPageState extends State<PlannerPage> {
             kind: hazard.kind,
             tooltip: hazard.name == null
                 ? null
-                : '${const core.HazardText().label(hazard.kind)} — ${hazard.name}',
+                : '${const PlHazardPhrases().label(hazard.kind)} — ${hazard.name}',
             onTap: () => showHazardSheet(
               context,
               hazard,
               attribution: widget.hazardAttribution,
               onAddWaypoint: () => model.addWaypoint(
                 hazard.position,
-                name: const core.HazardText().label(hazard.kind),
+                name: const PlHazardPhrases().label(hazard.kind),
               ),
             ),
           ),
@@ -1195,13 +1760,20 @@ class _Uchwyt extends StatelessWidget {
 /// jest po to, żeby na mapie z żółtymi drogami trasa nie gubiła się przy
 /// każdym skrzyżowaniu.
 class _RysowanaTrasa extends StatelessWidget {
-  const _RysowanaTrasa({required this.points, this.runs = const []});
+  const _RysowanaTrasa({
+    required this.points,
+    this.runs = const [],
+    this.surfaceRuns = const [],
+  });
 
   final List<fm.LatLng> points;
 
   /// Trasa pocięta na odcinki wg krętości. Pusta lista znaczy „rysuj jednym
   /// kolorem” — tak wygląda planer, dopóki nikt nie poprosił o mapę krętości.
   final List<({List<fm.LatLng> points, core.CurvatureBand band})> runs;
+
+  /// Nawierzchnia z OSM — ma pierwszeństwo przed krętością, gdy jest dostępna.
+  final List<({List<fm.LatLng> points, core.SurfaceBand band})> surfaceRuns;
 
   /// Kolory pasm są **te same**, co w nakładce i w legendzie
   /// ([MapStyle.curvyLegend]). Dwa różne czerwone na „bardzo kręte”
@@ -1214,6 +1786,17 @@ class _RysowanaTrasa extends StatelessWidget {
         // Prosto zostaje kolorem trasy: brak krętości to brak wyróżnienia,
         // a nie czwarty kolor do odczytania.
         core.CurvatureBand.prosto => context.tokens.routeLine,
+      };
+
+  static Color _kolorNawierzchni(
+    BuildContext context,
+    core.SurfaceBand band,
+  ) =>
+      switch (band) {
+        core.SurfaceBand.paved => context.tokens.routeLine,
+        core.SurfaceBand.gravel => const Color(0xFFB8860B),
+        core.SurfaceBand.unpaved => const Color(0xFF8B4513),
+        core.SurfaceBand.unknown => context.tokens.routeLine,
       };
 
   @override
@@ -1234,7 +1817,14 @@ class _RysowanaTrasa extends StatelessWidget {
             // Obwódka zawsze pod spodem i zawsze cała: to ona odkleja trasę
             // od mapy, niezależnie od tego, ilu kolorów użyjemy wyżej.
             Polyline(points: drawn, strokeWidth: 9, color: tokens.routeCasing),
-            if (runs.isEmpty)
+            if (surfaceRuns.isNotEmpty)
+              for (final run in _przycietePow(surfaceRuns, count))
+                Polyline(
+                  points: run.points,
+                  strokeWidth: 5,
+                  color: _kolorNawierzchni(context, run.band),
+                )
+            else if (runs.isEmpty)
               Polyline(points: drawn, strokeWidth: 5, color: tokens.routeLine)
             else
               for (final run in _przyciete(runs, count))
@@ -1254,6 +1844,28 @@ class _RysowanaTrasa extends StatelessWidget {
   /// Indeksy odcinków są liczone w tej samej przestrzeni, co [points], więc
   /// wystarczy je odciąć na [count] — bez tego cała kolorowa trasa
   /// pojawiałaby się od razu, a obwódka dojeżdżałaby do niej z opóźnieniem.
+  static List<({List<fm.LatLng> points, core.SurfaceBand band})> _przycietePow(
+    List<({List<fm.LatLng> points, core.SurfaceBand band})> runs,
+    int count,
+  ) {
+    final out = <({List<fm.LatLng> points, core.SurfaceBand band})>[];
+    var zjedzone = 0;
+    for (final run in runs) {
+      final wnosi = out.isEmpty ? run.points.length : run.points.length - 1;
+      if (zjedzone + wnosi <= count) {
+        out.add(run);
+        zjedzone += wnosi;
+      } else {
+        final need = count - zjedzone + (out.isEmpty ? 0 : 1);
+        if (need >= 2) {
+          out.add((points: run.points.sublist(0, need), band: run.band));
+        }
+        break;
+      }
+    }
+    return out;
+  }
+
   static List<({List<fm.LatLng> points, core.CurvatureBand band})> _przyciete(
     List<({List<fm.LatLng> points, core.CurvatureBand band})> runs,
     int count,

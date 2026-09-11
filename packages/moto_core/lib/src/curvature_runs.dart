@@ -149,3 +149,39 @@ Map<CurvatureBand, double> curvatureShares(List<CurvatureRun> runs) {
   }
   return out;
 }
+
+/// Próbka profilu krętości wzdłuż trasy.
+class CurvatureSample {
+  const CurvatureSample({required this.distanceM, required this.twistPct});
+
+  /// Dystans od startu w metrach.
+  final double distanceM;
+
+  /// Odwrócona krętość w procentach (0 = prosto, 100 = bardzo kręte).
+  final double twistPct;
+}
+
+/// Profil krętości: próbka na środku każdego odcinka [curvatureRuns].
+List<CurvatureSample> curvatureProfile(List<LatLng> points) {
+  final runs = curvatureRuns(points);
+  if (runs.isEmpty) return const [];
+
+  final cumulative = List<double>.filled(points.length, 0);
+  for (var i = 1; i < points.length; i++) {
+    cumulative[i] = cumulative[i - 1] + haversine(points[i - 1], points[i]);
+  }
+
+  final out = <CurvatureSample>[];
+  for (final run in runs) {
+    final mid = run.points[run.points.length ~/ 2];
+    final idx = points.indexOf(mid);
+    final at = idx >= 0
+        ? cumulative[idx]
+        : (out.isEmpty ? 0.0 : out.last.distanceM);
+    out.add(CurvatureSample(
+      distanceM: at,
+      twistPct: (1 - run.curvature) * 100,
+    ));
+  }
+  return out;
+}

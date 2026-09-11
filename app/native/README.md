@@ -108,17 +108,39 @@ job "Warstwa natywna" w CI, razem z progiem rozmiaru 20 MB.
 arm64/x86_64 na symulator) i kladzie go w `app/ios/`, skad bierze go
 warunkowy wpis w `Podfile`. Biblioteka jest **statyczna**, wiec skrypt
 skleja libtoolem wszystkie `.a` w jedno archiwum - inaczej konsument
-dostalby sama skorupe bez Valhalli w srodku.
+dostalby sama skorupe bez Valhalli w srodku. Do sklejania ida wylacznie
+archiwa dla urzadzenia: `protobuf-host` trzyma binarki macOS (protoc musi
+sie uruchomic na maszynie budujacej) i wciagniete tutaj daja
+"binaries with multiple platforms are not supported" dopiero na koncu.
 
-Podspec ma `-Wl,-u,_valhalla_ffi_create` (i trzy pozostale), bo przy
-linkowaniu statycznym Dart siega po `DynamicLibrary.process()`, a linker
-Apple wycina symbole, ktorych nikt nie wola z kodu natywnego. Bez tego
-wszystko sie kompiluje, a "symbol not found" wychodzi dopiero na telefonie.
+Zmierzone: build od zera obu slice'ow **okolo 40 minut** na M-serii z 16 GB
+RAM (pula kompilacji ograniczona do czterech procesow), archiwum **25 MB**
+dla urzadzenia i **51 MB** dla symulatora. Binarka aplikacji rosnie z 230 KB
+do **8,9 MB** - to jest miara tego, ze silnik faktycznie wszedl do srodka.
+
+**Prog systemu to iOS 16.4, nie 13.0.** Valhalla 3.8 stoi na C++20,
+a `std::format` na `chrono` siega po `std::to_chars` dla `long double` -
+Apple oznacza te funkcje jako niedostepna ponizej iOS 16.3, wiec ponizej
+tego progu biblioteka nie kompiluje sie w ogole (`logging.cc`). Prog stoi
+zgodnie w `Podfile`, podspecu, `project.pbxproj` i `AppFrameworkInfo.plist`.
+
+Trzy rzeczy w podspecu, kazda znaleziona przez blad, ktory bez niej wychodzi:
+
+- flagi `-Wl,-u,_valhalla_ffi_create` (i trzy pozostale) stoja
+  w `user_target_xcconfig`, **nie** w `pod_target_xcconfig`. Archiwum wchodzi
+  do binarki Runnera, wiec to jego linkowanie trzeba powstrzymac przed
+  wycieciem symboli, ktorych nikt nie wola z kodu natywnego - Dart siega po
+  nie przez `DynamicLibrary.process()`. Postawione w zlym miejscu daja
+  binarke, ktora linkuje sie bez slowa skargi i nie ma w srodku ani jednego
+  symbolu Valhalli. Kontrola: `nm Runner.app/Runner | grep _valhalla_ffi`
+- `-lc++` i `-lz`, bo binarka Runnera jest ObjC/Swift i Xcode nie linkuje jej
+  ani z biblioteka standardowa C++, ani z zlib
+- archiwum nazywa sie `libvalhalla_ffi_merged.a`. CocoaPods robi z nazwy
+  flage `-l`, a `ld` szuka wtedy pliku z przedrostkiem `lib` - bez niego
+  linker mija archiwum, meldujac "library not found" mimo poprawnego `-L`
 
 ## Czego tu jeszcze nie ma
 
-- **iOS nie byl budowany.** `build_ios.sh` i podspec sa napisane, ale nikt
-  ich nie uruchomil - `xcframework` nie powstal ani razu.
 - **Uruchomienie na fizycznym urzadzeniu.** Skorupa liczy trase z kafli
   Andory przez `tile_extract` (sprawdzone na hoscie), ale `dlopen`, czas
   startu aktora na tarze wielkosci wojewodztwa i zuzycie pamieci przy petli

@@ -37,28 +37,11 @@ class GroupAlert {
 
   String get who => label ?? riderId;
 
-  /// Zdanie po polsku. Rdzeń pisze komunikaty tak samo jak nawigacja
-  /// (`ManeuverText`): UI ma je pokazać, a nie układać drugi raz po swojemu.
-  String get message => switch (kind) {
-        GroupAlertKind.dropped =>
-          '$who odpadł od grupy — ${_km(distanceM)} za tobą',
-        GroupAlertKind.stopped => '$who stoi od ${_min(forS)}',
-        GroupAlertKind.silent => '$who nie daje znaku życia od ${_min(forS)}',
-      };
-
-  static String _km(double? m) {
-    if (m == null) return 'daleko';
-    if (m < 1000) return '${(m / 100).round() * 100} m';
-    return '${(m / 1000).toStringAsFixed(1).replaceAll('.', ',')} km';
-  }
-
-  static String _min(int? s) {
-    if (s == null) return 'dłuższej chwili';
-    final minutes = s ~/ 60;
-    if (minutes < 1) return 'chwili';
-    // Polska odmiana: 1 minuty, 2-4 minut... kolokwialnie "od 2 minut".
-    return minutes == 1 ? 'minuty' : '$minutes minut';
-  }
+  /// Zdania tu nie ma: [kind], [who], [distanceM] i [forS] wystarczą,
+  /// żeby aplikacja złożyła je w swoim języku. „$who odpadł od grupy”
+  /// ma w polszczyźnie rodzaj gramatyczny wbity w czasownik, a nick
+  /// uczestnika nie mówi, jaki — to jest dokładnie ten rodzaj decyzji,
+  /// której rdzeń nie ma prawa podejmować.
 }
 
 /// Zamienia stan grupy w alerty — z potwierdzeniami, nie z pojedynczego

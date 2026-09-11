@@ -1,8 +1,10 @@
 import '../geo.dart';
 import '../models.dart';
 import '../offline/region_coverage.dart';
+import 'blocked_area.dart';
 import 'profiles.dart';
 import 'routing_provider.dart';
+import 'routing_reason.dart';
 
 /// Czym liczyć trasy.
 enum RoutingMode {
@@ -66,14 +68,42 @@ class CompositeRoutingProvider implements RoutingProvider {
     List<Waypoint> points,
     RouteProfile profile, {
     ProfileTuning tuning = ProfileTuning.neutral,
+    List<BlockedArea> blockedAreas = const [],
   }) async {
     final positions = [for (final w in points) w.position];
 
     return switch (mode) {
-      RoutingMode.onlineOnly => _remoteOnly(points, profile, tuning),
-      RoutingMode.preferOffline => _preferOffline(points, profile, tuning, positions),
-      RoutingMode.auto => _auto(points, profile, tuning, positions),
+      RoutingMode.onlineOnly =>
+        _remoteOnly(points, profile, tuning, blockedAreas),
+      RoutingMode.preferOffline =>
+        _preferOffline(points, profile, tuning, positions, blockedAreas),
+      RoutingMode.auto =>
+        _auto(points, profile, tuning, positions, blockedAreas),
     };
+  }
+
+  @override
+  Future<List<Route>> alternatives(
+    List<Waypoint> points,
+    RouteProfile profile, {
+    ProfileTuning tuning = ProfileTuning.neutral,
+    List<BlockedArea> blockedAreas = const [],
+    int maxPaths = 3,
+  }) async {
+    final remote = this.remote;
+    if (remote == null) {
+      return [
+        await route(points, profile,
+            tuning: tuning, blockedAreas: blockedAreas),
+      ];
+    }
+    return remote.alternatives(
+      points,
+      profile,
+      tuning: tuning,
+      blockedAreas: blockedAreas,
+      maxPaths: maxPaths,
+    );
   }
 
   @override
@@ -88,8 +118,7 @@ class CompositeRoutingProvider implements RoutingProvider {
     if (remote == null) {
       throw RoutingException(
         RoutingErrorKind.network,
-        'Wbudowany generator pętli działa tylko z instancją. Bez zasięgu '
-        'pętlę składa planer ze zwykłych tras.',
+        const RoundTripNeedsInstance(),
       );
     }
     return remote.roundTrip(start, distanceM, profile, tuning: tuning, seed: seed);
@@ -99,15 +128,17 @@ class CompositeRoutingProvider implements RoutingProvider {
     List<Waypoint> points,
     RouteProfile profile,
     ProfileTuning tuning,
+    List<BlockedArea> blockedAreas,
   ) async {
     final remote = this.remote;
     if (remote == null) {
       throw RoutingException(
         RoutingErrorKind.network,
-        'Tryb „tylko instancja”, a instancja nie jest podłączona.',
+        const OnlineOnlyButOffline(),
       );
     }
-    return remote.route(points, profile, tuning: tuning);
+    return remote.route(points, profile,
+        tuning: tuning, blockedAreas: blockedAreas);
   }
 
   Future<Route> _preferOffline(
@@ -115,6 +146,7 @@ class CompositeRoutingProvider implements RoutingProvider {
     RouteProfile profile,
     ProfileTuning tuning,
     List<LatLng> positions,
+    List<BlockedArea> blockedAreas,
   ) async {
     final offline = this.offline;
     if (offline != null && _covered(positions)) {
@@ -127,8 +159,9 @@ class CompositeRoutingProvider implements RoutingProvider {
     // Wyszliśmy poza graf, więc liczy instancja — ale użytkownik wybrał
     // tryb „licz na telefonie” i ma prawo wiedzieć, że tym razem tak nie było.
     return _withNote(
-      await remote.route(points, profile, tuning: tuning),
-      'Trasa wychodzi poza pobrany graf — policzyła ją instancja.',
+      await remote.route(points, profile,
+          tuning: tuning, blockedAreas: blockedAreas),
+      RouteNote.outOfGraphUsedInstance,
     );
   }
 
@@ -137,6 +170,7 @@ class CompositeRoutingProvider implements RoutingProvider {
     RouteProfile profile,
     ProfileTuning tuning,
     List<LatLng> positions,
+    List<BlockedArea> blockedAreas,
   ) async {
     final remote = this.remote;
     final offline = this.offline;
@@ -149,7 +183,8 @@ class CompositeRoutingProvider implements RoutingProvider {
     }
 
     try {
-      return await remote.route(points, profile, tuning: tuning);
+      return await remote.route(points, profile,
+          tuning: tuning, blockedAreas: blockedAreas);
     } on RoutingException catch (e) {
       // Tylko awaria SIECI uzasadnia drugie podejście. „Punkt bez drogi
       // w pobliżu” czy „brak połączenia przy tym profilu” to odpowiedzi
@@ -160,7 +195,7 @@ class CompositeRoutingProvider implements RoutingProvider {
 
       return _withNote(
         await offline.route(points, profile, tuning: tuning),
-        'Instancja nieosiągalna — trasę policzył telefon.',
+        RouteNote.instanceUnreachableUsedPhone,
       );
     }
   }
@@ -173,12 +208,11 @@ class CompositeRoutingProvider implements RoutingProvider {
 
   RoutingException _noEngine() => RoutingException(
         RoutingErrorKind.network,
-        'Nie ma czym policzyć trasy: instancja jest nieosiągalna, a region '
-        'z plikiem routingu nie jest pobrany.',
+        const NoEngineAvailable(),
       );
 
   /// Dokleja zdanie o okolicznościach, zachowując resztę [RouteSource].
-  static Route _withNote(Route route, String note) {
+  static Route _withNote(Route route, RouteNote note) {
     final source = route.source;
     return Route(
       points: route.points,
@@ -197,6 +231,7 @@ class CompositeRoutingProvider implements RoutingProvider {
         degradedFrom: source?.degradedFrom,
         note: note,
       ),
+      details: route.details,
     );
   }
 }

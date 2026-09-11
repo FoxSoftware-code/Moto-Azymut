@@ -13,10 +13,11 @@ import 'package:moto_router/src/navigation/position_source.dart';
 import 'package:moto_router/src/map/map_style.dart';
 import 'package:moto_router/src/planner/planner_overlays.dart';
 import 'package:moto_router/src/planner/planner_page.dart';
+import 'package:moto_router/src/text/routing_text.dart';
 import 'package:vector_map_tiles/vector_map_tiles.dart';
 import 'package:vector_tile_renderer/vector_tile_renderer.dart' as vtr;
 
-class _StubRouting implements core.RoutingProvider {
+class _StubRouting with core.DefaultRouteAlternatives implements core.RoutingProvider {
   @override
   bool get isOffline => false;
 
@@ -25,7 +26,7 @@ class _StubRouting implements core.RoutingProvider {
 
   @override
   Future<core.Route> route(List<core.Waypoint> points, core.RouteProfile profile,
-          {core.ProfileTuning tuning = core.ProfileTuning.neutral}) async =>
+          {core.ProfileTuning tuning = core.ProfileTuning.neutral, List<core.BlockedArea> blockedAreas = const []}) async =>
       core.Route(
         points: [const core.LatLng(50, 20), const core.LatLng(50.1, 20.1)],
         distanceM: 128400,
@@ -40,6 +41,22 @@ class _StubRouting implements core.RoutingProvider {
       throw UnimplementedError();
 }
 
+/// Trasa z przewyzszeniami. Instancja bez danych wysokosciowych i telefon
+/// bez pobranego rastra oddaja `null` - stad dwa osobne stuby.
+class _HillyRouting extends _StubRouting {
+  @override
+  Future<core.Route> route(List<core.Waypoint> points, core.RouteProfile profile,
+          {core.ProfileTuning tuning = core.ProfileTuning.neutral, List<core.BlockedArea> blockedAreas = const []}) async =>
+      core.Route(
+        points: [const core.LatLng(50, 20), const core.LatLng(50.1, 20.1)],
+        distanceM: 128400,
+        durationS: 9000,
+        ascendM: 1420.0,
+        descendM: 1380.0,
+        profileId: profile.id,
+      );
+}
+
 /// Liczenie, ktore trwa: bez tego `model.busy` gasnie w tym samym frame'ie
 /// i chip „Licze trase…” nigdy nie trafia nad arkusz.
 class _SlowRouting extends _StubRouting {
@@ -49,19 +66,23 @@ class _SlowRouting extends _StubRouting {
 
   @override
   Future<core.Route> route(List<core.Waypoint> points, core.RouteProfile profile,
-      {core.ProfileTuning tuning = core.ProfileTuning.neutral}) async {
+      {core.ProfileTuning tuning = core.ProfileTuning.neutral, List<core.BlockedArea> blockedAreas = const []}) async {
     await _gate.future;
     return super.route(points, profile, tuning: tuning);
   }
 }
 
-PlannerModel _model() => PlannerModel(
-      routing: _StubRouting(),
+PlannerModel _model({core.RoutingProvider? routing}) => PlannerModel(
+      routing: routing ?? _StubRouting(),
       profiles: [
+        // Etykieta jak w produkcji: rdzeń zna samo `id`, nazwę nadaje
+        // warstwa językowa (ProfileAssets robi dokładnie to samo).
         core.RouteProfile.fromJsonString(
-            'curvy', '{"_comment":"c","distance_influence":15,"priority":[]}'),
+            'curvy', '{"_comment":"c","distance_influence":15,"priority":[]}',
+            label: profileLabel('curvy')),
         core.RouteProfile.fromJsonString(
-            'gravel', '{"_comment":"g","distance_influence":25,"priority":[]}'),
+            'gravel', '{"_comment":"g","distance_influence":25,"priority":[]}',
+            label: profileLabel('gravel')),
       ],
     );
 
@@ -80,7 +101,7 @@ void main() {
           positions: StreamPositionSource(const Stream.empty()),
         ),
     ));
-    expect(find.text('Instancja testowa'), findsOneWidget);
+    expect(find.text('Ta instancja nie ma wyszukiwarki'), findsOneWidget);
     expect(find.text('Dotknij mapy, by dodać punkty'), findsOneWidget);
   });
 
@@ -118,6 +139,29 @@ void main() {
 
     expect(find.text('128.4 km'), findsOneWidget);
     expect(find.text('2 h 30 min'), findsOneWidget);
+    // Ta trasa nie zna przewyzszen - pasek nie ma ich pokazywac wcale.
+    // Zero metrow czytaloby sie jako „plaska trasa".
+    expect(find.byIcon(Icons.trending_up), findsNothing);
+  });
+
+  testWidgets('przewyższenia pojawiają się tylko wtedy, gdy są znane',
+      (tester) async {
+    final model = _model(routing: _HillyRouting())
+      ..addWaypoint(const core.LatLng(50, 20))
+      ..addWaypoint(const core.LatLng(50.5, 20.5));
+
+    await tester.pumpWidget(MaterialApp(
+      home: PlannerPage(
+        model: model,
+        instance: _instance,
+        positions: StreamPositionSource(const Stream.empty()),
+      ),
+    ));
+    await tester.tap(find.text('Wyznacz trasę'));
+    await tester.pumpAndSettle();
+
+    expect(find.byIcon(Icons.trending_up), findsOneWidget);
+    expect(find.text('1420 m'), findsOneWidget);
   });
 
   testWidgets('chip „liczę” nie przebudowuje arkusza pod sobą',
@@ -152,9 +196,11 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('przycisk nawigacji jest nieaktywny, dopóki nie ma trasy',
+  testWidgets('przycisk nawigacji pojawia się dopiero po policzeniu trasy',
       (tester) async {
-    final model = _model();
+    final model = _model()
+      ..addWaypoint(const core.LatLng(50, 20))
+      ..addWaypoint(const core.LatLng(50.5, 20.5));
     await tester.pumpWidget(MaterialApp(
       home: PlannerPage(
         model: model,
@@ -162,19 +208,12 @@ void main() {
         positions: StreamPositionSource(const Stream.empty()),
       ),
     ));
-    // Przycisk ma teraz podpis „Jedź" zamiast samej ikony - tooltip na
-    // ekranie dotykowym nie istnieje.
-    // `FilledButton.tonalIcon` tworzy prywatna podklase, a byType dopasowuje
-    // typ dokladnie - stad szukanie przodka po predykacie.
-    final navigate = tester.widget<ButtonStyleButton>(
-      find
-          .ancestor(
-            of: find.text('Jedź'),
-            matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
-          )
-          .first,
-    );
-    expect(navigate.onPressed, isNull);
+    expect(find.text('Jedź'), findsNothing);
+    expect(find.text('Wyznacz trasę'), findsOneWidget);
+
+    await tester.tap(find.text('Wyznacz trasę'));
+    await tester.pumpAndSettle();
+    expect(find.text('Jedź'), findsOneWidget);
   });
 
   testWidgets('ostrzeżenie profilu szutrowego pokazuje się przed jazdą',
@@ -274,7 +313,7 @@ void main() {
         positions: StreamPositionSource(const Stream.empty()),
       ),
     ));
-    expect(find.text('Pętla'), findsOneWidget);
+    expect(find.text('Pętla'), findsAtLeastNWidgets(1));
   });
 
   /// Fotoradar tuz przy trasie stuba (50,20)->(50.1,20.1) i przejazd
@@ -308,6 +347,74 @@ void main() {
     await tester.tap(find.text('Wyznacz trasę'));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('przed trasą podsumowanie mówi Brak trasy', (tester) async {
+    final model = _model()
+      ..addWaypoint(const core.LatLng(50, 20))
+      ..addWaypoint(const core.LatLng(50.1, 20.1));
+    await tester.pumpWidget(MaterialApp(
+      home: PlannerPage(
+        model: model,
+        instance: _instance,
+        positions: StreamPositionSource(const Stream.empty()),
+      ),
+    ));
+    expect(find.text('Brak trasy'), findsOneWidget);
+    expect(find.text('Trasa niepoliczona'), findsNothing);
+  });
+
+  testWidgets('tap licznika ostrzeżeń otwiera listę', (tester) async {
+    final model = _model()
+      ..addWaypoint(const core.LatLng(50, 20))
+      ..addWaypoint(const core.LatLng(50.1, 20.1));
+
+    await withRoute(tester, model, hazards: [camera(), crossing()]);
+
+    await tester.tap(
+      find
+          .ancestor(
+            of: find.byIcon(Icons.warning_amber),
+            matching: find.byType(InkWell),
+          )
+          .first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Ostrzeżenia na trasie'), findsOneWidget);
+    expect(find.text('Fotoradar'), findsOneWidget);
+  });
+
+  testWidgets('chip punktu nie pokazuje surowych współrzędnych', (tester) async {
+    final model = _model()
+      ..addWaypoint(const core.LatLng(50, 20))
+      ..addWaypoint(const core.LatLng(50.1, 20.1));
+    await tester.pumpWidget(MaterialApp(
+      home: PlannerPage(
+        model: model,
+        instance: _instance,
+        positions: StreamPositionSource(const Stream.empty()),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('50.000'), findsNothing);
+    expect(find.text('Start'), findsAtLeastNWidgets(1));
+  });
+
+  testWidgets('arkusz pętli ma presety dystansu', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: PlannerPage(
+        model: _model(),
+        instance: _instance,
+        positions: StreamPositionSource(const Stream.empty()),
+      ),
+    ));
+    await tester.tap(find.text('Pętla').first);
+    await tester.pumpAndSettle();
+    for (final km in ['50 km', '100 km', '150 km', '200 km']) {
+      expect(find.text(km), findsAtLeastNWidgets(1));
+    }
+    expect(find.text('30 km'), findsOneWidget);
+    expect(find.text('600 km'), findsOneWidget);
+  });
 
   testWidgets('ostrzeżenia pokazują się dopiero przy policzonej trasie',
       (tester) async {
@@ -435,7 +542,7 @@ void main() {
 
       expect(model.waypoints, hasLength(2),
           reason: 'samo otwarcie nie zmienia trasy');
-      expect(find.text('Start'), findsOneWidget);
+      expect(find.text('Start'), findsAtLeastNWidgets(1));
       expect(find.text('50.00000, 20.00000'), findsOneWidget,
           reason: 'najpierw trzeba wiedzieć, w co się trafiło');
       expect(find.text('Przesuń'), findsOneWidget);
@@ -744,7 +851,8 @@ void main() {
       expect(find.text('bardzo kręte'), findsNothing);
     });
 
-    testWidgets('włączona warstwa tłumaczy swoje kolory', (tester) async {
+    testWidgets('włączona warstwa tłumaczy swoje kolory po rozwinięciu',
+        (tester) async {
       await tester.pumpWidget(MaterialApp(
         home: PlannerPage(
           model: _model(),
@@ -759,6 +867,9 @@ void main() {
       // wiec bez przewiniecia czasu test konczy sie z wiszacym timerem.
       await tester.pump(const Duration(seconds: 4));
 
+      expect(find.byType(CurvyLegend), findsOneWidget);
+      await tester.tap(find.byType(CurvyLegend));
+      await tester.pumpAndSettle();
       for (final band in MapStyle.curvyLegend) {
         expect(find.text(band.label), findsOneWidget);
       }
@@ -822,7 +933,7 @@ void main() {
 /// Silnik zwracający serpentynę zamiast prostej — do sprawdzania, czy trasa
 /// koloruje się krętością. Zygzak co 40 m daje krętość daleko poniżej 0,7,
 /// czyli pasmo „bardzo kręte”.
-class _KretaRouting implements core.RoutingProvider {
+class _KretaRouting with core.DefaultRouteAlternatives implements core.RoutingProvider {
   @override
   bool get isOffline => false;
 
@@ -831,7 +942,7 @@ class _KretaRouting implements core.RoutingProvider {
 
   @override
   Future<core.Route> route(List<core.Waypoint> points, core.RouteProfile profile,
-      {core.ProfileTuning tuning = core.ProfileTuning.neutral}) async {
+      {core.ProfileTuning tuning = core.ProfileTuning.neutral, List<core.BlockedArea> blockedAreas = const []}) async {
     const start = core.LatLng(50, 20);
     final pts = <core.LatLng>[
       for (var i = 0; i < 80; i++)

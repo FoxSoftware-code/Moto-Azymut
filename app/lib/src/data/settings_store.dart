@@ -15,6 +15,7 @@ class SettingsStore {
   final SharedPreferences _prefs;
 
   static const _kInstanceUrl = 'instance_url';
+  static const _kInstanceJson = 'instance_json';
   static const _kProfileId = 'profile_id';
   static const _kCurviness = 'tuning_curviness';
   static const _kDetour = 'tuning_detour';
@@ -31,6 +32,10 @@ class SettingsStore {
   static const _kRiderId = 'rider_id';
   static const _kRiderLabel = 'rider_label';
   static const _kGroupMuted = 'group_muted';
+  static const _kPoiMap = 'poi_map';
+  static const _kPoiCategories = 'poi_map_categories';
+  static const _kFuelRangeKm = 'fuel_range_km';
+  static const _kExplorerMap = 'explorer_map';
 
   /// Brak wartości domyślnej jest celowy: aplikacja nie ma „naszego”
   /// serwera wpisanego w kod. Przy pierwszym uruchomieniu użytkownik
@@ -41,11 +46,38 @@ class SettingsStore {
     return Uri.tryParse(raw);
   }
 
+  /// Kasuje też zapamiętany opis: [instanceSnapshot] opisuje **ten** adres,
+  /// a nie „jakiś serwer". Po przesiadce na inną instancję stary opis
+  /// obiecywałby zdolności, których nowa może nie mieć.
   Future<void> setInstanceUrl(Uri? url) async {
     if (url == null) {
       await _prefs.remove(_kInstanceUrl);
+      await _prefs.remove(_kInstanceJson);
     } else {
       await _prefs.setString(_kInstanceUrl, url.toString());
+    }
+  }
+
+  /// Ostatnia udana odpowiedź `instance.json` z zapamiętanego adresu.
+  ///
+  /// To nie jest cache dla oszczędzenia zapytania — sondę i tak wysyłamy przy
+  /// każdym starcie. To jedyny sposób, żeby aplikacja wstała bez zasięgu:
+  /// planer powstaje z opisu zdolności, a bez niego pobrane kafle i graf na
+  /// telefonie są nie do użycia. Ostatni znany opis jest tu lepszy niż żaden.
+  String? get instanceSnapshot {
+    final raw = _prefs.getString(_kInstanceJson);
+    if (raw == null || raw.isEmpty) return null;
+    return raw;
+  }
+
+  /// Zapisuje adres i opis razem — para musi być spójna, bo opis czytamy
+  /// wyłącznie w kontekście adresu, spod którego przyszedł.
+  Future<void> rememberInstance(Uri url, String? snapshot) async {
+    await _prefs.setString(_kInstanceUrl, url.toString());
+    if (snapshot == null || snapshot.isEmpty) {
+      await _prefs.remove(_kInstanceJson);
+    } else {
+      await _prefs.setString(_kInstanceJson, snapshot);
     }
   }
 
@@ -203,4 +235,29 @@ class SettingsStore {
   /// instancja z własnym proxy w ogóle go nie potrzebuje.
   String get aiKey => _prefs.getString(_kAiKey) ?? '';
   Future<void> setAiKey(String v) => _prefs.setString(_kAiKey, v);
+
+  /// Warstwa POI na mapie planera. Domyślnie wyłączona — to podpowiedź
+  /// przy planowaniu, nie stały szum na ekranie.
+  bool get poiMap => _prefs.getBool(_kPoiMap) ?? false;
+  Future<void> setPoiMap(bool v) => _prefs.setBool(_kPoiMap, v);
+
+  /// Włączone kategorie warstwy POI. Puste = domyślny zestaw w aplikacji.
+  Set<String> get poiMapCategories {
+    final raw = _prefs.getString(_kPoiCategories);
+    if (raw == null || raw.isEmpty) {
+      return const {'paliwo', 'widok', 'kawa', 'jedzenie'};
+    }
+    return raw.split(',').where((s) => s.isNotEmpty).toSet();
+  }
+
+  Future<void> setPoiMapCategories(Set<String> categories) =>
+      _prefs.setString(_kPoiCategories, categories.join(','));
+
+  /// Zasięg baku w km. Zero = wyłączone ostrzeżenie.
+  double get fuelRangeKm => _prefs.getDouble(_kFuelRangeKm) ?? 0;
+  Future<void> setFuelRangeKm(double v) => _prefs.setDouble(_kFuelRangeKm, v);
+
+  /// Mapa Odkrywcy — ślady i mgła na nieodwiedzonych polach.
+  bool get explorerMap => _prefs.getBool(_kExplorerMap) ?? false;
+  Future<void> setExplorerMap(bool v) => _prefs.setBool(_kExplorerMap, v);
 }

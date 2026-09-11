@@ -44,7 +44,7 @@ const _intentJson = '{"start_place":"Kielce","max_km":250,"days":1,'
 RouteProfile _profile(String id) => RouteProfile.fromJsonString(
     id, '{"_comment":"x","distance_influence":20,"priority":[]}');
 
-class _StubRouting implements RoutingProvider {
+class _StubRouting with DefaultRouteAlternatives implements RoutingProvider {
   List<Waypoint>? seen;
 
   @override
@@ -55,7 +55,7 @@ class _StubRouting implements RoutingProvider {
 
   @override
   Future<Route> route(List<Waypoint> points, RouteProfile profile,
-      {ProfileTuning tuning = ProfileTuning.neutral}) async {
+      {ProfileTuning tuning = ProfileTuning.neutral, List<BlockedArea> blockedAreas = const []}) async {
     seen = points;
     return Route(
       points: [for (final p in points) p.position],
@@ -87,7 +87,7 @@ class _StubAi implements AiProvider {
   @override
   Future<String> describeRoute(RouteSummary summary) async {
     described = summary;
-    if (description == null) throw AiException('padło');
+    if (description == null) throw AiException(const NoDescription());
     return description!;
   }
 }
@@ -219,8 +219,12 @@ void main() {
           baseUrl: Uri.parse('https://instancja.test/ai'),
           transport: transport,
         ).parseIntent('cokolwiek'),
-        throwsA(isA<AiException>()
-            .having((e) => e.message, 'message', contains('Invalid API key'))),
+        // Komunikat dostawcy przechodzi nietknięty — bywa jedyną informacją
+        // o tym, co jest nie tak (zły model, brak klucza, wyczerpany limit).
+        throwsA(isA<AiException>().having(
+            (e) => (e.reason as AiProviderMessage).text,
+            'reason.text',
+            contains('Invalid API key'))),
       );
     });
 
@@ -345,7 +349,7 @@ void main() {
 
       expect(plan.route.distanceM, 210000);
       expect(plan.route.description, isNull);
-      expect(plan.notes.join(), contains('opisu nie udało się pobrać'));
+      expect(plan.notes.single, isA<DescriptionUnavailable>());
     });
 
     test('brak zamówionej kategorii mówi wprost, zamiast podmieniać po cichu',
@@ -356,7 +360,10 @@ void main() {
         poi: [_poi(1, 'zamek', 'Chęciny', 50.1, 20.1)],
       ).plan('wodospady', near: const LatLng(50.0, 20.0));
 
-      expect(plan.notes.first, contains('wodospad'));
+            // Kategoria wraca w danych — zdanie („W tej okolicy nie ma nic
+      // z kategorii: wodospad”) składa aplikacja.
+      expect(plan.notes.first, isA<NoPoiOfKind>());
+      expect((plan.notes.first as NoPoiOfKind).tags, contains('wodospad'));
       expect(plan.stops, isNotEmpty, reason: 'trasa i tak powstaje');
     });
 
@@ -411,7 +418,8 @@ void main() {
       ).plan('z Kielc', near: const LatLng(50.0, 20.0));
 
       expect(plan.start, const LatLng(50.0, 20.0));
-      expect(plan.notes.join(), contains('Kielce'));
+            expect(plan.notes.whereType<NoGeocoderForStart>().single.query,
+          contains('Kielce'));
     });
   });
 

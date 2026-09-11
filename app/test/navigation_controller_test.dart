@@ -25,14 +25,14 @@ Route _route() {
     durationS: 300,
     instructions: [
       const Instruction(
-          sign: ManeuverText.signRight,
+          sign: ManeuverSign.right,
           text: 'Turn right',
           distanceM: 1000,
           durationS: 60,
           pointIndex: 20,
           streetName: 'Leśna'),
       const Instruction(
-          sign: ManeuverText.signFinish,
+          sign: ManeuverSign.finish,
           text: 'Arrive',
           distanceM: 0,
           durationS: 0,
@@ -56,7 +56,7 @@ void main() {
 
   NavigationController controller({
     bool permission = true,
-    Future<Route?> Function(LatLng)? onReroute,
+    Future<Route?> Function(LatLng, List<Waypoint>)? onReroute,
   }) =>
       NavigationController(
         route: route,
@@ -112,7 +112,7 @@ void main() {
   test('potwierdzony zjazd z trasy uruchamia przeliczenie', () async {
     var calls = 0;
     final fresh = _route();
-    final c = controller(onReroute: (from) async {
+    final c = controller(onReroute: (from, remaining) async {
       calls++;
       return fresh;
     });
@@ -128,7 +128,7 @@ void main() {
 
   test('po przeliczeniu zapowiedzi lecą od nowa', () async {
     final fresh = _route();
-    final c = controller(onReroute: (from) async => fresh);
+    final c = controller(onReroute: (from, remaining) async => fresh);
     await c.start();
     await push(1650); // pierwsza zapowiedź manewru
     final before = speaker.said.length;
@@ -143,8 +143,9 @@ void main() {
 
   test('nieudane przeliczenie zostawia starą trasę i komunikat', () async {
     final original = route;
-    final c = controller(onReroute: (from) async {
-      throw RoutingException(RoutingErrorKind.network, 'Brak połączenia z instancją.');
+    final c = controller(onReroute: (from, remaining) async {
+      throw RoutingException(
+          RoutingErrorKind.network, InstanceUnreachable(Uri.parse('http://x')));
     });
     await c.start();
     for (var i = 0; i < 3; i++) {

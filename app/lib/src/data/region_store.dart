@@ -299,6 +299,12 @@ class RegionStore extends ChangeNotifier {
         // SqliteCorridorSource — tutaj nie chcemy ciągnąć sqlite3.
         await _expectMagic(target, at: 0, magic: 'SQLite format 3',
             what: 'baza korytarzy nie jest plikiem SQLite');
+      case RegionKind.elevation:
+        // Magic rastra wysokości. Reszta nagłówka (zakres, wymiary) idzie
+        // przez RasterElevationSource.parse, które oddaje `null` zamiast
+        // rzucać — tu chodzi tylko o złapanie obciętego pobrania.
+        await _expectMagic(target, at: 0, magic: 'MOTOELEV',
+            what: 'raster wysokości nie jest tym plikiem');
     }
   }
 

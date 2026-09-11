@@ -1,0 +1,42 @@
+{
+  "bbox": {
+    "min_lat": 50.1,
+    "min_lon": 20.1,
+    "max_lat": 50.2,
+    "max_lon": 20.2
+  },
+  "width": 41,
+  "height": 41,
+  "samples": [
+    {
+      "lat": 50.15,
+      "lon": 20.15,
+      "elevation_m": null
+    },
+    {
+      "lat": 50.1537,
+      "lon": 20.1673,
+      "elevation_m": 431.8800000000048
+    },
+    {
+      "lat": 50.1,
+      "lon": 20.1,
+      "elevation_m": 480.0
+    },
+    {
+      "lat": 50.2,
+      "lon": 20.2,
+      "elevation_m": 360.0
+    },
+    {
+      "lat": 50.5,
+      "lon": 20.15,
+      "elevation_m": null
+    },
+    {
+      "lat": 50.15,
+      "lon": 21.5,
+      "elevation_m": null
+    }
+  ]
+}

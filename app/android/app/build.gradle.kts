@@ -46,6 +46,11 @@ android {
                     // c++_static, bo .so jest jedyna biblioteka natywna w aplikacji
                     // i nie ma z kim dzielic runtime'u C++.
                     arguments += listOf("-DANDROID_STL=c++_static")
+                    // Samo ndk.abiFilters nie wystarcza: przy `flutter build apk`
+                    // (fat APK) do builda wracaja armeabi-v7a i x86_64, a CMake
+                    // probuje zbudowac Valhalle dla kazdego z nich - godziny
+                    // kompilacji pod ABI, ktorego i tak nie wspieramy.
+                    abiFilters += listOf("arm64-v8a")
                 }
             }
             ndk {

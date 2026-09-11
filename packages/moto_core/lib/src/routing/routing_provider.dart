@@ -1,5 +1,6 @@
 import '../geo.dart';
 import '../models.dart';
+import 'blocked_area.dart';
 import 'profiles.dart';
 
 /// Kontrakt silnika routingu. Aplikacja NIGDY nie woła silnika bezpośrednio —
@@ -11,7 +12,17 @@ abstract class RoutingProvider {
   Future<Route> route(
     List<Waypoint> points,
     RouteProfile profile, {
-    ProfileTuning tuning,
+    ProfileTuning tuning = ProfileTuning.neutral,
+    List<BlockedArea> blockedAreas = const [],
+  });
+
+  /// Alternatywne trasy A→B. Domyślnie jedna trasa — tylko GraphHopper online.
+  Future<List<Route>> alternatives(
+    List<Waypoint> points,
+    RouteProfile profile, {
+    ProfileTuning tuning = ProfileTuning.neutral,
+    List<BlockedArea> blockedAreas = const [],
+    int maxPaths = 3,
   });
 
   /// Warianty pętli wracającej do punktu startu.
@@ -28,6 +39,19 @@ abstract class RoutingProvider {
   bool get isOffline;
 
   bool get supportsRoundTrip;
+}
+
+/// Domyślna [RoutingProvider.alternatives] — jedna trasa z [route].
+mixin DefaultRouteAlternatives implements RoutingProvider {
+  @override
+  Future<List<Route>> alternatives(
+    List<Waypoint> points,
+    RouteProfile profile, {
+    ProfileTuning tuning = ProfileTuning.neutral,
+    List<BlockedArea> blockedAreas = const [],
+    int maxPaths = 3,
+  }) async =>
+      [await route(points, profile, tuning: tuning, blockedAreas: blockedAreas)];
 }
 
 /// Minimalny kontrakt HTTP. Pakiet rdzeniowy nie zna `package:http` ani

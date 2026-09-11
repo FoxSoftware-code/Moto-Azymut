@@ -34,18 +34,9 @@ class CoverageResult {
   /// Regiony, które faktycznie były potrzebne.
   final List<OfflineRegion> usedRegions;
 
-  /// Komunikat dla użytkownika. ARCHITECTURE mówi wprost: trasa przecinająca
-  /// granicę regionu ma dawać **komunikat, nie cichy błąd**.
-  String? get message {
-    if (covered) return null;
-    if (usedRegions.isEmpty) {
-      return 'Ta trasa leży poza pobranymi regionami. '
-          'Pobierz region obejmujący ten obszar.';
-    }
-    final names = usedRegions.map((r) => r.name).join(', ');
-    return 'Trasa wychodzi poza pobrane regiony ($names). '
-        'Pobierz sąsiedni region, żeby jechać dalej bez zasięgu.';
-  }
+  /// Czy jest o czym mówić. ARCHITECTURE mówi wprost: trasa przecinająca
+  /// granicę regionu ma dawać **komunikat, nie cichy błąd** — a samo zdanie
+  /// składa aplikacja, z [covered] i [usedRegions].
 }
 
 /// Sprawdza pokrycie trasy danymi offline.

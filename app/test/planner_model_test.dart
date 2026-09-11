@@ -6,7 +6,7 @@ import 'package:moto_router/src/planner/planner_model.dart';
 
 /// Silnik zastępczy z ręczną kontrolą momentu odpowiedzi — bez tego nie da
 /// się sprawdzić wyścigu między szybkimi zmianami punktów.
-class FakeRouting implements RoutingProvider {
+class FakeRouting with DefaultRouteAlternatives implements RoutingProvider {
   FakeRouting();
 
   final List<Completer<Route>> pending = [];
@@ -21,7 +21,8 @@ class FakeRouting implements RoutingProvider {
 
   @override
   Future<Route> route(List<Waypoint> points, RouteProfile profile,
-      {ProfileTuning tuning = ProfileTuning.neutral}) {
+      {ProfileTuning tuning = ProfileTuning.neutral,
+      List<BlockedArea> blockedAreas = const []}) {
     calls++;
     if (failure != null) return Future.error(failure!);
     final c = Completer<Route>();
@@ -130,10 +131,13 @@ void main() {
     });
 
     test('błąd silnika ląduje w error jako gotowy komunikat', () async {
+      // Rdzeń oddaje sam powód z numerem punktu; zdanie składa warstwa
+      // tekstowa aplikacji (`routingMessage`), i to ono ma trafić do UI.
       routing.failure = RoutingException(
-          RoutingErrorKind.pointOutOfBounds, 'Punkt 2 leży poza regionem.');
+          RoutingErrorKind.pointOutOfBounds, const PointOutOfRegion(1));
       expect(await model.calculate(), isFalse);
-      expect(model.error, contains('poza regionem'));
+      expect(model.error, contains('Punkt 2'));
+      expect(model.error, contains('poza pobranym regionem'));
       expect(model.route, isNull);
       expect(model.busy, isFalse);
     });
@@ -195,7 +199,7 @@ void main() {
 /// Silnik odpowiadający od ręki. Pętlę składa teraz [LoopPlanner] z rdzenia,
 /// czyli kilkanaście zwykłych zapytań o trasę — [FakeRouting] z ręcznym
 /// zwalnianiem odpowiedzi nadaje się do wyścigów, ale nie do tego.
-class InstantRouting implements RoutingProvider {
+class InstantRouting with DefaultRouteAlternatives implements RoutingProvider {
   InstantRouting({this.supportsRoundTrip = false, this.routesFail = false});
 
   final bool routesFail;
@@ -212,12 +216,13 @@ class InstantRouting implements RoutingProvider {
 
   @override
   Future<Route> route(List<Waypoint> points, RouteProfile profile,
-      {ProfileTuning tuning = ProfileTuning.neutral}) async {
+      {ProfileTuning tuning = ProfileTuning.neutral,
+      List<BlockedArea> blockedAreas = const []}) async {
     routeCalls++;
     lastProfile = profile;
     if (routesFail) {
       throw RoutingException(
-          RoutingErrorKind.pointNotFound, 'punkt w polu');
+          RoutingErrorKind.pointNotFound, const PointOffRoad());
     }
     // Trasa prowadzi dokładnie przez zadane punkty — dzięki temu scoring
     // dostaje geometrię zależną od kotwic, a nie stałą atrapę.
@@ -334,7 +339,7 @@ void _loopAndAvoidTests() {
     await model.planLoop(
         start: const LatLng(50, 20), distanceM: 120000, seed: 7);
 
-    expect(model.loopWarning, contains('krętości'));
+    expect(model.loopWarning, contains('krętych dróg'));
   });
 
   test('pętla dostaje profil z zakazami, a nie goły plik', () async {
@@ -373,5 +378,34 @@ void _loopAndAvoidTests() {
     expect(ok, isFalse);
     expect(model.error, contains('pętli'));
     expect(model.isLoop, isFalse);
+  });
+
+  test('odwraca kolejność punktów', () {
+    final model = PlannerModel(routing: FakeRouting(), profiles: _profiles());
+    model.addWaypoint(const LatLng(50.0, 20.0), name: 'Start');
+    model.addWaypoint(const LatLng(51.0, 21.0), name: 'Meta');
+
+    model.reverseWaypoints();
+
+    expect(model.waypoints.first.name, 'Meta');
+    expect(model.waypoints.last.name, 'Start');
+    expect(model.waypoints.first.kind, WaypointKind.start);
+    expect(model.waypoints.last.kind, WaypointKind.finish);
+    expect(model.route, isNull);
+  });
+
+  test('toSavedRoute zachowuje plan i geometrię', () async {
+    final routing = FakeRouting();
+    final model = PlannerModel(routing: routing, profiles: _profiles());
+    model.addWaypoint(const LatLng(50.0, 20.0));
+    model.addWaypoint(const LatLng(51.0, 21.0));
+    final calc = model.calculate();
+    routing.complete();
+    await calc;
+
+    final saved = model.toSavedRoute(id: 'abc', name: 'Test');
+    expect(saved, isNotNull);
+    expect(saved!.waypoints.length, 2);
+    expect(saved.routePoints.length, greaterThan(1));
   });
 }

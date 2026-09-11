@@ -53,6 +53,9 @@ dependencies:
   wakelock_plus: ^1.4.0
   path_provider: ^2.1.0
   share_plus: ^10.0.0
+  # Wybór pliku GPX z menedżera / maila. Czysty Dart + platform channels,
+  # bez Play Services — zostaje na ścieżce F-Droid.
+  file_picker: ^8.1.2
   # Baza krętych korytarzy na telefonie. Swiadomie NIE sqflite: tabela
   # corridors_rtree to `VIRTUAL TABLE USING rtree`, a systemowy SQLite
   # Androida nie gwarantuje SQLITE_ENABLE_RTREE na kazdym ROM-ie od API 24 -

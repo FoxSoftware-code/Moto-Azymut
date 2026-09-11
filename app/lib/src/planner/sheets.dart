@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:moto_core/moto_core.dart' as core;
 
 import 'planner_model.dart';
+import '../text/pl_phrases.dart';
+import '../text/routing_text.dart';
 import '../ui/ui.dart';
 
 /// Arkusze planera: charakter trasy, zakazy, lista punktów, pętla.
@@ -35,7 +37,12 @@ Future<T?> _open<T>(BuildContext context, WidgetBuilder builder) {
 /// Profile jako lista z opisem zamiast rzędu chipów — „Serpentyny górskie”
 /// i „Boczne drogi” różnią się na tyle, że nazwa sama nie wystarcza,
 /// a przewijany rząd chipów ukrywał, ile ich w ogóle jest.
-Future<void> showProfileSheet(BuildContext context, PlannerModel model) {
+Future<void> showProfileSheet(
+  BuildContext context,
+  PlannerModel model, {
+  VoidCallback? onFuelRange,
+  VoidCallback? onOpenAi,
+}) {
   return _open<void>(context, (context) {
     return AnimatedBuilder(
       animation: model,
@@ -49,8 +56,8 @@ Future<void> showProfileSheet(BuildContext context, PlannerModel model) {
               _ChoiceTile(
                 selected: p.id == model.profile.id,
                 title: p.label,
-                subtitle: p.warning ?? p.comment,
-                warn: p.warning != null,
+                subtitle: profileWarning(p) ?? p.comment,
+                warn: p.needsWarning,
                 onTap: () => model.selectProfile(p.id),
               ),
             const SizedBox(height: 8),
@@ -72,6 +79,29 @@ Future<void> showProfileSheet(BuildContext context, PlannerModel model) {
                 detourTolerance: v,
               )),
             ),
+            if (onFuelRange != null || onOpenAi != null) ...[
+              const Divider(height: MotoSpace.lg),
+              if (onFuelRange != null)
+                ListTile(
+                  leading: const Icon(Icons.local_gas_station_outlined),
+                  title: const Text('Zasięg baku'),
+                  subtitle: const Text('Ostrzeżenia o stacjach wzdłuż trasy'),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    onFuelRange();
+                  },
+                ),
+              if (onOpenAi != null)
+                ListTile(
+                  leading: const Icon(Icons.auto_awesome_outlined),
+                  title: const Text('Planowanie zdaniem'),
+                  subtitle: const Text('Adres modelu i włącznik warstwy AI'),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    onOpenAi();
+                  },
+                ),
+            ],
           ],
         ),
       ),
@@ -174,6 +204,18 @@ Future<void> showWaypointSheet(BuildContext context, PlannerModel model) {
                   },
                 ),
               ),
+            if (waypoints.length >= 2)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () {
+                    model.reverseWaypoints();
+                    Navigator.of(context).pop();
+                  },
+                  icon: const Icon(Icons.swap_vert),
+                  label: const Text('Odwróć trasę'),
+                ),
+              ),
             if (waypoints.isNotEmpty)
               Align(
                 alignment: Alignment.centerLeft,
@@ -220,7 +262,7 @@ class _WaypointTile extends StatelessWidget {
         foregroundColor: scheme.onPrimary,
         child: icon != null ? Icon(icon, size: 20) : Text('$index'),
       ),
-      title: Text(waypoint.name ?? role),
+      title: Text(core.waypointDisplayLabel(waypoint, index)),
       subtitle: Text(
         '${p.lat.toStringAsFixed(4)}, ${p.lon.toStringAsFixed(4)}',
         style: Theme.of(context).textTheme.bodySmall,
@@ -251,8 +293,13 @@ class _WaypointTile extends StatelessWidget {
 /// Zwraca długość w kilometrach albo `null`, gdy użytkownik się rozmyślił.
 /// [startLabel] mówi wprost, skąd ruszamy — pętla „gdzieś stąd” bez tej
 /// informacji potrafi wystartować z ostatnio oglądanego kawałka mapy.
-/// Wybór użytkownika z arkusza pętli: dystans i to, czym obsadzić okrąg.
-typedef LoopRequest = ({int km, core.LoopAnchors anchors});
+/// Wybór użytkownika z arkusza pętli: dystans lub czas i to, czym obsadzić okrąg.
+typedef LoopRequest = ({
+  int? km,
+  int? hours,
+  bool byTime,
+  core.LoopAnchors anchors,
+});
 
 Future<LoopRequest?> showLoopSheet(
   BuildContext context, {
@@ -265,27 +312,89 @@ Future<LoopRequest?> showLoopSheet(
 }) {
   return _open<LoopRequest>(context, (context) {
     var km = initialKm.toDouble();
+    var hours = 3.0;
+    var byTime = false;
     var anchors = initialAnchors;
     return StatefulBuilder(
-      builder: (context, setState) => Column(
+      builder: (context, setState) => SingleChildScrollView(
+        child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const SheetTitle('Pętla — wróć tam, skąd ruszyłeś'),
-          Center(
-            child: Text(
-              '${km.round()} km',
-              style: Theme.of(context).textTheme.displaySmall,
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: false, label: Text('Dystans')),
+              ButtonSegment(value: true, label: Text('Czas jazdy')),
+            ],
+            selected: {byTime},
+            onSelectionChanged: (s) => setState(() => byTime = s.first),
+          ),
+          const SizedBox(height: MotoSpace.sm),
+          if (!byTime) ...[
+            Center(
+              child: Text(
+                '${km.round()} km',
+                style: Theme.of(context).textTheme.displaySmall,
+              ),
             ),
-          ),
-          Slider(
-            value: km,
-            min: 30,
-            max: 600,
-            divisions: 57,
-            label: '${km.round()} km',
-            onChanged: (v) => setState(() => km = v),
-          ),
+            Slider(
+              value: km,
+              min: 30,
+              max: 600,
+              divisions: 57,
+              label: '${km.round()} km',
+              onChanged: (v) => setState(() => km = v),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('30 km', style: Theme.of(context).textTheme.labelSmall),
+                  Text('600 km', style: Theme.of(context).textTheme.labelSmall),
+                ],
+              ),
+            ),
+            const SizedBox(height: MotoSpace.sm),
+            Wrap(
+              spacing: MotoSpace.sm,
+              children: [
+                for (final preset in [50, 100, 150, 200])
+                  ChoiceChip(
+                    label: Text('$preset km'),
+                    selected: km.round() == preset,
+                    onSelected: (_) => setState(() => km = preset.toDouble()),
+                  ),
+              ],
+            ),
+          ] else ...[
+            Center(
+              child: Text(
+                '${hours.toStringAsFixed(1)} h',
+                style: Theme.of(context).textTheme.displaySmall,
+              ),
+            ),
+            Slider(
+              value: hours,
+              min: 0.5,
+              max: 10,
+              divisions: 19,
+              label: '${hours.toStringAsFixed(1)} h',
+              onChanged: (v) => setState(() => hours = v),
+            ),
+            Wrap(
+              spacing: MotoSpace.sm,
+              children: [
+                for (final preset in [2.0, 3.0, 4.0, 6.0])
+                  ChoiceChip(
+                    label: Text('${preset.toStringAsFixed(0)} h'),
+                    selected: (hours - preset).abs() < 0.1,
+                    onSelected: (_) => setState(() => hours = preset),
+                  ),
+              ],
+            ),
+          ],
           ListTile(
             dense: true,
             leading: const Icon(Icons.my_location),
@@ -316,7 +425,7 @@ Future<LoopRequest?> showLoopSheet(
               core.LoopAnchors.corridors,
               'Kręte drogi',
               corridorsAvailable
-                  ? 'Punkty lądują na krętych odcinkach z bazy instancji.'
+                  ? 'Punkty lądują na krętych odcinkach z mapy krętości.'
                   : 'Ta instancja nie ma bazy krętości.',
               corridorsAvailable,
             ),
@@ -347,12 +456,17 @@ Future<LoopRequest?> showLoopSheet(
             ),
           const SizedBox(height: 8),
           FilledButton.icon(
-            onPressed: () => Navigator.of(context)
-                .pop((km: km.round(), anchors: anchors)),
+            onPressed: () => Navigator.of(context).pop((
+              km: byTime ? null : km.round(),
+              hours: byTime ? hours : null,
+              byTime: byTime,
+              anchors: anchors,
+            )),
             icon: const Icon(Icons.loop),
             label: const Text('Ułóż pętlę'),
           ),
         ],
+      ),
       ),
     );
   });
@@ -486,6 +600,56 @@ class _TuningSlider extends StatelessWidget {
 }
 
 
+/// Lista ostrzeżeń wzdłuż policzonej trasy.
+Future<void> showRouteHazardsSheet(
+  BuildContext context, {
+  required List<core.HazardOnRoute> hazards,
+  required void Function(core.Hazard hazard) onShowOnMap,
+  required void Function(core.Hazard hazard) onHide,
+}) {
+  final phrases = const PlHazardPhrases();
+  return _open<void>(context, (context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SheetTitle('Ostrzeżenia na trasie'),
+        for (final hit in hazards) ...[
+          ListTile(
+            leading: Icon(hazardIcon(hit.hazard.kind),
+                color: Theme.of(context).colorScheme.error),
+            title: Text(phrases.label(hit.hazard.kind)),
+            subtitle: Text(
+              '${(hit.atM / 1000).toStringAsFixed(1)} km od startu'
+              '${hit.hazard.name == null ? '' : ' · ${hit.hazard.name}'}',
+            ),
+            trailing: PopupMenuButton<String>(
+              onSelected: (v) {
+                Navigator.of(context).pop();
+                if (v == 'map') {
+                  onShowOnMap(hit.hazard);
+                } else {
+                  onHide(hit.hazard);
+                }
+              },
+              itemBuilder: (context) => [
+                const PopupMenuItem(
+                  value: 'map',
+                  child: Text('Pokaż na mapie'),
+                ),
+                const PopupMenuItem(
+                  value: 'hide',
+                  child: Text('Ukryj na tej trasie'),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  });
+}
+
 /// Szczegóły ostrzeżenia po dotknięciu znacznika.
 ///
 /// Sam kształt ikony mówi „coś tu jest”, ale nie mówi co dokładnie ani skąd
@@ -500,7 +664,7 @@ Future<void> showHazardSheet(
   return _open<void>(context, (context) {
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
-    final label = const core.HazardText().label(hazard.kind);
+    final label = const PlHazardPhrases().label(hazard.kind);
     final position = hazard.position;
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -673,7 +837,7 @@ class _SearchBodyState extends State<_SearchBody> {
       if (!mounted || generation != _generation) return;
       setState(() {
         _busy = false;
-        _error = e.message;
+        _error = routingMessage(e.reason);
       });
     } on Object catch (_) {
       if (!mounted || generation != _generation) return;

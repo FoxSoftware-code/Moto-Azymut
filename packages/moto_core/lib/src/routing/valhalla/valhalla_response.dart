@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../../geo.dart';
 import '../../models.dart';
 import '../../polyline.dart';
+import '../routing_reason.dart';
 import 'valhalla_errors.dart';
 import 'valhalla_maneuvers.dart';
 
@@ -21,7 +22,7 @@ Route parseRouteResponse(
   } on Object catch (e) {
     throw RoutingException(
       RoutingErrorKind.server,
-      'Silnik na telefonie odpowiedział czymś, co nie jest trasą.',
+      const MalformedResponse(),
       details: e,
     );
   }
@@ -36,7 +37,7 @@ Route parseRouteResponse(
   if (trip is! Map<String, Object?>) {
     throw RoutingException(
       RoutingErrorKind.server,
-      'Odpowiedź silnika bez trasy.',
+      const MalformedResponse(),
       details: json,
     );
   }
@@ -45,12 +46,17 @@ Route parseRouteResponse(
   if (legs is! List || legs.isEmpty) {
     throw RoutingException(
       RoutingErrorKind.noConnection,
-      'Silnik na telefonie nie ułożył trasy między tymi punktami.',
+      const NoRouteReturned(),
     );
   }
 
   final points = <LatLng>[];
   final instructions = <Instruction>[];
+  // Licznik udziału dróg głównych. Zbierany w tej samej pętli co manewry,
+  // bo `Instruction` tej flagi nie potrzebuje do niczego innego.
+  var maneuverLengthKm = 0.0;
+  var highwayLengthKm = 0.0;
+  var sawHighwayFlag = false;
 
   for (final rawLeg in legs) {
     if (rawLeg is! Map<String, Object?>) continue;
@@ -73,13 +79,21 @@ Route parseRouteResponse(
     for (final rawManeuver in maneuvers) {
       if (rawManeuver is! Map<String, Object?>) continue;
       instructions.add(_instruction(rawManeuver, offset: offset));
+
+      final lengthKm = (rawManeuver['length'] as num?)?.toDouble() ?? 0;
+      maneuverLengthKm += lengthKm;
+      final highway = rawManeuver['highway'];
+      if (highway is bool) {
+        sawHighwayFlag = true;
+        if (highway) highwayLengthKm += lengthKm;
+      }
     }
   }
 
   if (points.isEmpty) {
     throw RoutingException(
       RoutingErrorKind.server,
-      'Odpowiedź silnika bez geometrii trasy.',
+      const ResponseWithoutGeometry(),
     );
   }
 
@@ -100,13 +114,19 @@ Route parseRouteResponse(
     descendM: null,
     profileId: profileId,
     instructions: instructions,
-    // Świadomie `null`. Valhalla nie podaje klasy drogi w manewrach
-    // `/route` (jest dopiero w `/trace_attributes`), więc udziału dróg
-    // głównych po prostu NIE ZNAMY. `LoopScorer` czyta to jako 0%, czyli
-    // wszystkie warianty offline dostają w tym kryterium tyle samo — ranking
-    // między nimi zostaje uczciwy, bo pochodzą z tego samego silnika, ale
-    // wynik nie jest porównywalny z trasą z instancji.
-    majorRoadShare: null,
+    // Liczone z flagi `highway` manewrów, ważone ich długością. To jest
+    // WĘŻSZA definicja niż online: GraphHopper bierze `road_class` i sumuje
+    // {motorway, trunk, primary}, a flaga Valhalli obejmuje autostrady
+    // i ekspresówki — drogi krajowe z niej nie wynikają. Liczba jest więc
+    // porównywalna MIĘDZY trasami offline, ale nie z trasą z instancji;
+    // klasy drogi per krawędź nie ma w `/route` (jest w `/trace_attributes`,
+    // którego nie wystawiamy przez FFI).
+    //
+    // `null`, gdy żaden manewr flagi nie miał — starsze kafle albo inny
+    // silnik. Zero byłoby wtedy kłamstwem („ani metra po ekspresówce”).
+    majorRoadShare: sawHighwayFlag && maneuverLengthKm > 0
+        ? highwayLengthKm / maneuverLengthKm
+        : null,
     source: source,
   );
 }
@@ -119,7 +139,7 @@ List<LatLng> _decodeShape(String shape) {
   if (!_plausible(points)) {
     throw RoutingException(
       RoutingErrorKind.server,
-      'Geometria z silnika na telefonie nie daje się odczytać.',
+      const GeometryUnreadable(),
     );
   }
   return points;

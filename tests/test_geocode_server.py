@@ -58,6 +58,10 @@ ROWS = [
     # Ten sam obiekt dwa razy: OSM zna Święty Krzyż i jako osade, i jako droge.
     (8, "Święty Krzyż", "place", "n", 8, "place", "isolated_dwelling", 50.8594, 21.0517, 5, None, None),
     (9, "Święty Krzyż", "street", "w", 9, "highway", "living_street", 50.8595, 21.0515, 8, None, None),
+    # Adresy z `geocode_index.py --addresses`: nazwa jest pelna, bo to po
+    # niej liczy sie ranking.
+    (10, "Henryka Sienkiewicza 12", "address", "n", 10, "addr:housenumber", "12", 50.8701, 20.6301, 9, "Kielce", None),
+    (11, "Henryka Sienkiewicza 40", "address", "n", 11, "addr:housenumber", "40", 50.8705, 20.6320, 9, "Kielce", None),
 ]
 
 
@@ -148,6 +152,34 @@ class TestSzukanie(unittest.TestCase):
 
     def test_limit_obcina_wynik(self):
         self.assertEqual(len(self.places.search("kielce", limit=1)), 1)
+
+    def test_adres_z_numerem_znajduje_konkretny_dom(self):
+        wyniki = self.names("sienkiewicza 12 kielce")
+        self.assertEqual(wyniki[0], "Henryka Sienkiewicza 12")
+        # Numer musi rozrozniac domy przy tej samej ulicy - inaczej
+        # indeksowanie adresow nie wnosi nic poza ciezarem.
+        self.assertNotIn("Henryka Sienkiewicza 40", wyniki)
+
+    def test_sama_ulica_bije_pierwszy_dom_przy_niej(self):
+        # Kto wpisuje nazwe ulicy, chce ulicy. Stad ranga adresu (9)
+        # ponizej ulicy (8).
+        self.assertEqual(self.names("sienkiewicza")[0], "Henryka Sienkiewicza")
+
+    def test_literowka_i_tak_znajduje(self):
+        # „kielcy" zamiast „Kielce". Bez tego jedna zla litera w rekawicy
+        # daje pusta liste i wyglada jak brak danych.
+        self.assertIn("Kielce", self.names("kielcy"))
+
+    def test_literowka_nie_wypycha_trafienia_dokladnego(self):
+        # Zapytanie ratunkowe odpala sie WYLACZNIE przy pustym wyniku,
+        # wiec dokladne „chec" nie ma prawa zobaczyc niczego z fuzzy.
+        wyniki = self.names("chec")
+        self.assertEqual(wyniki[0], "Chęciny")
+
+    def test_zapytanie_bez_podobienstwa_dalej_nic_nie_zwraca(self):
+        # Prog podobienstwa musi cos odcinac - inaczej kazdy trzyliterowy
+        # prefiks wyciagalby pol bazy jako „propozycje".
+        self.assertEqual(self.places.search("kielbasianka"), [])
 
 
 class TestHttp(unittest.TestCase):

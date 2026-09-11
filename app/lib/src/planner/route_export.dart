@@ -6,8 +6,8 @@ import 'package:share_plus/share_plus.dart';
 
 /// Zapis trasy do GPX i podanie jej dalej.
 ///
-/// Plik powstaje w katalogu tymczasowym — aplikacja nie prowadzi własnej
-/// biblioteki tras i nie zbiera historii przejazdów.
+/// Plik powstaje w katalogu tymczasowym do jednorazowego udostępnienia.
+/// Trwała biblioteka siedzi w [RouteLibraryStore].
 class RouteExport {
   const RouteExport({this.exporter = const GpxExporter()});
 

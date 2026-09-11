@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../geo.dart';
 import '../models.dart';
 import '../routing/routing_provider.dart';
+import '../routing/routing_reason.dart';
 
 /// Punkt zainteresowania z OSM. **Jedyne** źródło współrzędnych dla
 /// warstwy AI — model językowy nigdy ich nie podaje.
@@ -81,14 +82,14 @@ class HttpPoiSource implements PoiSource {
     } on Object catch (e) {
       throw RoutingException(
         RoutingErrorKind.network,
-        'Nie udało się zapytać instancji o miejsca w okolicy.',
+        const PoiUnreachable(),
         details: e,
       );
     }
     if (!reply.ok) {
       throw RoutingException(
         RoutingErrorKind.server,
-        'Baza miejsc odpowiedziała błędem ${reply.statusCode}.',
+        PoiFailed(reply.statusCode),
       );
     }
     return parse(reply.body);

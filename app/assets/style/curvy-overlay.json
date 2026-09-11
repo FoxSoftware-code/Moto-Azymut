@@ -3,8 +3,8 @@
   "id": "curvy-overlay",
   "name": "moto-router curvy overlay",
   "metadata": {
-    "version": "1",
-    "comment": "Warstwa 'mapa kretosci' rysowana NAD mapa podstawowa. Zrodlem sa kafle curvy.pmtiles budowane przez scripts/curvature_index.py + tippecanoe (warstwa 'curvy'). Wlasciwosc 'curvature' to beeline/dlugosc, 0..1 - im NIZEJ, tym krecej. Styl nie ma warstwy 'background', bo pod spodem musi byc widac mape."
+    "version": "2",
+    "comment": "Warstwa 'mapa kretosci' rysowana NAD mapa podstawowa. Kolorowane odcinki od z12 — ponizej szum zamiast czytelnej mapy."
   },
   "sources": {
     "curvy": {
@@ -17,13 +17,13 @@
       "type": "line",
       "source": "curvy",
       "source-layer": "curvy",
-      "minzoom": 6,
+      "minzoom": 12,
       "filter": ["all", [">", ["get", "curvature"], 0.82]],
       "layout": { "line-cap": "round", "line-join": "round" },
       "paint": {
         "line-color": "#f2b705",
         "line-opacity": 0.75,
-        "line-width": { "base": 1.3, "stops": [[6, 1.2], [10, 2.5], [14, 5]] }
+        "line-width": { "base": 1.3, "stops": [[12, 2.5], [14, 5]] }
       }
     },
     {
@@ -31,13 +31,13 @@
       "type": "line",
       "source": "curvy",
       "source-layer": "curvy",
-      "minzoom": 6,
+      "minzoom": 12,
       "filter": ["all", ["<=", ["get", "curvature"], 0.82], [">", ["get", "curvature"], 0.7]],
       "layout": { "line-cap": "round", "line-join": "round" },
       "paint": {
         "line-color": "#f26b0f",
         "line-opacity": 0.8,
-        "line-width": { "base": 1.3, "stops": [[6, 1.6], [10, 3.2], [14, 6.5]] }
+        "line-width": { "base": 1.3, "stops": [[12, 3.2], [14, 6.5]] }
       }
     },
     {
@@ -45,13 +45,13 @@
       "type": "line",
       "source": "curvy",
       "source-layer": "curvy",
-      "minzoom": 6,
+      "minzoom": 12,
       "filter": ["all", ["<=", ["get", "curvature"], 0.7]],
       "layout": { "line-cap": "round", "line-join": "round" },
       "paint": {
         "line-color": "#d4145a",
         "line-opacity": 0.85,
-        "line-width": { "base": 1.3, "stops": [[6, 2], [10, 4], [14, 8]] }
+        "line-width": { "base": 1.3, "stops": [[12, 4], [14, 8]] }
       }
     }
   ]

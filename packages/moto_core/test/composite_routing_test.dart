@@ -26,7 +26,7 @@ const _region = OfflineRegion(
 );
 
 /// Silnik, który albo oddaje trasę, albo rzuca zadany błąd.
-class _Stub implements RoutingProvider {
+class _Stub with DefaultRouteAlternatives implements RoutingProvider {
   _Stub({
     required this.engine,
     required this.offlineEngine,
@@ -52,6 +52,7 @@ class _Stub implements RoutingProvider {
     List<Waypoint> points,
     RouteProfile profile, {
     ProfileTuning tuning = ProfileTuning.neutral,
+    List<BlockedArea> blockedAreas = const [],
   }) async {
     calls++;
     final e = error;
@@ -112,7 +113,7 @@ CompositeRoutingProvider _composite({
     );
 
 RoutingException _blad(RoutingErrorKind kind) =>
-    RoutingException(kind, 'komunikat testowy');
+    RoutingException(kind, const EngineRejected('komunikat testowy'));
 
 void main() {
   group('isOffline mówi prawdę', () {
@@ -166,7 +167,7 @@ void main() {
           .route(_punkty, _profile());
 
       expect(route.source!.offline, isTrue);
-      expect(route.source!.note, contains('Instancja nieosiągalna'));
+      expect(route.source!.note, RouteNote.instanceUnreachableUsedPhone);
       expect(offline.calls, 1);
     });
 
@@ -217,8 +218,10 @@ void main() {
     test('bez instancji i poza grafem mówi, czego brakuje', () async {
       await expectLater(
         _composite(offline: _telefon()).route(_dalekie, _profile()),
+        // Po typie powodu, nie po zdaniu: zdanie powstaje w aplikacji
+        // i wolno mu się zmieniać bez ruszania rdzenia.
         throwsA(isA<RoutingException>()
-            .having((e) => e.message, 'message', contains('nie jest pobrany'))),
+            .having((e) => e.reason, 'reason', isA<NoEngineAvailable>())),
       );
     });
   });
@@ -248,7 +251,7 @@ void main() {
       ).route(_dalekie, _profile());
 
       expect(route.source!.offline, isFalse);
-      expect(route.source!.note, contains('poza pobrany graf'));
+      expect(route.source!.note, RouteNote.outOfGraphUsedInstance);
     });
   });
 
@@ -285,7 +288,7 @@ void main() {
         _composite(offline: _telefon(), mode: RoutingMode.onlineOnly)
             .route(_punkty, _profile()),
         throwsA(isA<RoutingException>()
-            .having((e) => e.message, 'message', contains('tylko instancja'))),
+            .having((e) => e.reason, 'reason', isA<OnlineOnlyButOffline>())),
       );
     });
   });
@@ -310,7 +313,7 @@ void main() {
       await expectLater(
         composite.roundTrip(const LatLng(50.5, 20.5), 100000, _profile()),
         throwsA(isA<RoutingException>()
-            .having((e) => e.message, 'message', contains('planer'))),
+            .having((e) => e.reason, 'reason', isA<RoundTripNeedsInstance>())),
       );
     });
   });

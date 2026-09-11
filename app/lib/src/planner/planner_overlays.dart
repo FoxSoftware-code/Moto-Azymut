@@ -6,15 +6,10 @@ import '../ui/ui.dart';
 import 'planner_model.dart';
 
 /// Górna nakładka planera: gdzie liczymy, czego szukamy, czym jedziemy.
-///
-/// Trzy pływające rzędy zamiast karty z ramką. Karta zabierała mapie pas
-/// przez całą szerokość ekranu także tam, gdzie nic nie było napisane —
-/// teraz tło ma tylko to, co naprawdę trzeba odczytać.
 class PlannerTopBar extends StatelessWidget {
   const PlannerTopBar({
     super.key,
     required this.model,
-    required this.instanceName,
     required this.onOpenProfile,
     required this.onOpenAvoid,
     this.onSearch,
@@ -22,40 +17,38 @@ class PlannerTopBar extends StatelessWidget {
     this.onOpenRegions,
     this.onOpenOfflineRouting,
     this.onOpenAppearance,
-    this.onOpenLink,
-    this.onOpenAi,
+    this.onOpenLibrary,
+    this.onOpenTracks,
     this.onOpenGroup,
     this.groupCount,
     this.onPlanWithAi,
     this.onLoop,
     this.enforcementWarnings = true,
     this.onEnforcementWarnings,
+    this.offline = false,
+    this.reconnecting = false,
+    this.onReconnect,
+    this.versionWarning,
   });
 
   final PlannerModel model;
-  final String instanceName;
+
+  final bool offline;
+  final bool reconnecting;
+  final VoidCallback? onReconnect;
+  final String? versionWarning;
+
   final VoidCallback onOpenProfile;
   final VoidCallback onOpenAvoid;
-
-  /// `null`, gdy instancja nie ma geokodera.
   final VoidCallback? onSearch;
   final VoidCallback? onOpenSettings;
   final VoidCallback? onOpenRegions;
   final VoidCallback? onOpenOfflineRouting;
   final VoidCallback? onOpenAppearance;
-  final VoidCallback? onOpenLink;
-  final VoidCallback? onOpenAi;
-
-  /// Wejście do jazdy w grupie. `null`, gdy instancja tej zdolności nie ma —
-  /// czego instancja nie umie, tego nie ma w menu.
+  final VoidCallback? onOpenLibrary;
+  final VoidCallback? onOpenTracks;
   final VoidCallback? onOpenGroup;
-
-  /// Ilu kolegów widać teraz. `null`, gdy nie jesteśmy w żadnej grupie —
-  /// wtedy pigułki nie ma w ogóle.
   final int? groupCount;
-
-  /// `null`, gdy warstwa AI jest wyłączona — wejścia po prostu nie ma,
-  /// zamiast martwego przycisku.
   final VoidCallback? onPlanWithAi;
   final VoidCallback? onLoop;
   final bool enforcementWarnings;
@@ -69,8 +62,17 @@ class PlannerTopBar extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (versionWarning != null && !offline) ...[
+            StatusBanner(
+              tone: StatusTone.warning,
+              message: versionWarning!,
+            ),
+            const SizedBox(height: MotoSpace.sm),
+          ],
           _PasekSzukania(
-            instanceName: instanceName,
+            offline: offline,
+            reconnecting: reconnecting,
+            onReconnect: onReconnect,
             onTap: onSearch,
             menu: PlannerMenu(
               enforcementWarnings: enforcementWarnings,
@@ -79,8 +81,8 @@ class PlannerTopBar extends StatelessWidget {
               onOpenRegions: onOpenRegions,
               onOpenOfflineRouting: onOpenOfflineRouting,
               onOpenAppearance: onOpenAppearance,
-              onOpenLink: onOpenLink,
-              onOpenAi: onOpenAi,
+              onOpenLibrary: onOpenLibrary,
+              onOpenTracks: onOpenTracks,
               onOpenGroup: onOpenGroup,
             ),
           ),
@@ -116,9 +118,6 @@ class PlannerTopBar extends StatelessWidget {
                     onTap: onPlanWithAi!,
                   ),
                 ],
-                // Grupa dostaje pigułkę dopiero wtedy, gdy jakaś stoi:
-                // liczba uczestników jest stanem, o który pyta się w trakcie
-                // jazdy, a nie ustawieniem do wyklikania.
                 if (groupCount != null && onOpenGroup != null) ...[
                   const SizedBox(width: MotoSpace.sm),
                   Pill(
@@ -139,22 +138,20 @@ class PlannerTopBar extends StatelessWidget {
   }
 }
 
-/// Pasek wyszukiwania z nazwą instancji i zębatką.
-///
-/// Wygląda jak pole tekstowe, ale jest przyciskiem: klawiatura otwiera się
-/// dopiero w arkuszu wyników, gdzie jest na nią miejsce. Nazwa instancji
-/// jest drobnym podpisem pod polem, bo czyta się ją raz — ale musi być
-/// widoczna, bo od niej zależy, skąd biorą się trasy.
 class _PasekSzukania extends StatelessWidget {
   const _PasekSzukania({
-    required this.instanceName,
     required this.onTap,
     required this.menu,
+    this.offline = false,
+    this.reconnecting = false,
+    this.onReconnect,
   });
 
-  final String instanceName;
   final VoidCallback? onTap;
   final Widget menu;
+  final bool offline;
+  final bool reconnecting;
+  final VoidCallback? onReconnect;
 
   @override
   Widget build(BuildContext context) {
@@ -193,34 +190,45 @@ class _PasekSzukania extends StatelessWidget {
                       ),
                       const SizedBox(width: MotoSpace.md),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              available
-                                  ? 'Szukaj miejsca'
-                                  : 'Ta instancja nie ma wyszukiwarki',
-                              style: TextStyle(color: scheme.onSurface),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            Text(
-                              instanceName,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .labelSmall
-                                  ?.copyWith(color: scheme.onSurfaceVariant),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
+                        child: Text(
+                          available
+                              ? 'Szukaj miejsca'
+                              : 'Ta instancja nie ma wyszukiwarki',
+                          style: TextStyle(color: scheme.onSurface),
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
+                      if (offline) ...[
+                        const SizedBox(width: MotoSpace.sm),
+                        Chip(
+                          visualDensity: VisualDensity.compact,
+                          label: Text(
+                            'Offline',
+                            style: Theme.of(context).textTheme.labelSmall,
+                          ),
+                          padding: EdgeInsets.zero,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                        ),
+                      ],
                     ],
                   ),
                 ),
               ),
             ),
           ),
+          if (offline)
+            IconButton(
+              onPressed: reconnecting ? null : onReconnect,
+              tooltip: 'Połącz ponownie',
+              icon: reconnecting
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.cloud_off),
+            ),
           Padding(
             padding: const EdgeInsets.only(right: MotoSpace.xs),
             child: menu,
@@ -231,12 +239,7 @@ class _PasekSzukania extends StatelessWidget {
   }
 }
 
-/// Menu pod zębatką.
-///
-/// Ostrzeżenia o kontroli prędkości są przełącznikiem, a nie ustawieniem
-/// zakopanym gdzieś głębiej: w części krajów (Niemcy, §23 ust. 1c StVO)
-/// kierowcy nie wolno z nich korzystać w czasie jazdy i musi je wyłączyć
-/// przed przekroczeniem granicy, w rękawicy, jednym ruchem.
+/// Menu pod zębatką — krótka lista; reszta siedzi w arkuszach (trasy, profil).
 class PlannerMenu extends StatelessWidget {
   const PlannerMenu({
     super.key,
@@ -246,8 +249,8 @@ class PlannerMenu extends StatelessWidget {
     this.onOpenRegions,
     this.onOpenOfflineRouting,
     this.onOpenAppearance,
-    this.onOpenLink,
-    this.onOpenAi,
+    this.onOpenLibrary,
+    this.onOpenTracks,
     this.onOpenGroup,
   });
 
@@ -257,8 +260,8 @@ class PlannerMenu extends StatelessWidget {
   final VoidCallback? onOpenRegions;
   final VoidCallback? onOpenOfflineRouting;
   final VoidCallback? onOpenAppearance;
-  final VoidCallback? onOpenLink;
-  final VoidCallback? onOpenAi;
+  final VoidCallback? onOpenLibrary;
+  final VoidCallback? onOpenTracks;
   final VoidCallback? onOpenGroup;
 
   PopupMenuItem<void> _pozycja(IconData icon, String label, VoidCallback? tap) =>
@@ -292,28 +295,26 @@ class PlannerMenu extends StatelessWidget {
               ],
             ),
           ),
+        if (onOpenLibrary != null)
+          _pozycja(Icons.folder_outlined, 'Trasy i pliki', onOpenLibrary),
+        if (onOpenTracks != null)
+          _pozycja(Icons.timeline, 'Nagrane przejazdy', onOpenTracks),
         if (onOpenRegions != null)
           _pozycja(Icons.download_for_offline_outlined, 'Regiony offline',
               onOpenRegions),
         if (onOpenOfflineRouting != null)
           _pozycja(Icons.signal_cellular_off_outlined, 'Routing bez zasięgu',
               onOpenOfflineRouting),
-        if (onOpenAppearance != null)
-          _pozycja(Icons.palette_outlined, 'Wygląd', onOpenAppearance),
-        if (onOpenLink != null)
-          _pozycja(Icons.link, 'Otwórz link z trasą', onOpenLink),
-        if (onOpenAi != null)
-          _pozycja(Icons.auto_awesome_outlined, 'Planowanie zdaniem', onOpenAi),
         if (onOpenGroup != null)
           _pozycja(Icons.groups_outlined, 'Jazda w grupie', onOpenGroup),
+        if (onOpenAppearance != null)
+          _pozycja(Icons.palette_outlined, 'Wygląd', onOpenAppearance),
         _pozycja(Icons.dns_outlined, 'Zmień instancję', onOpenInstance),
       ],
     );
   }
 }
 
-/// Kropka „jesteś tu”. Bez niej pętla startująca „z Twojej lokalizacji”
-/// startowała z miejsca, którego nie było widać na mapie.
 class HereDot extends StatelessWidget {
   const HereDot({super.key});
 
@@ -331,11 +332,6 @@ class HereDot extends StatelessWidget {
   }
 }
 
-/// Punkt trasy: kształt mówi o roli, numer o kolejności.
-///
-/// Pinezka wskakuje na mapę z animacją, bo przy dotknięciu mapy w rękawicy
-/// łatwo nie zauważyć, że coś w ogóle przybyło — a jedyną informacją
-/// zwrotną było przeliczenie trasy sekundę później.
 class WaypointPin extends StatelessWidget {
   const WaypointPin({
     super.key,
@@ -348,10 +344,6 @@ class WaypointPin extends StatelessWidget {
   final core.Waypoint waypoint;
   final int number;
   final VoidCallback onTap;
-
-  /// Punkt czeka na nowe miejsce: następne dotknięcie mapy go tam przeniesie.
-  /// Obwódka mówi o tym na samej mapie — pasek z podpowiedzią siedzi u
-  /// góry ekranu, a wzrok w tej chwili jest przy pinezce.
   final bool moving;
 
   @override
@@ -402,54 +394,72 @@ class WaypointPin extends StatelessWidget {
   }
 }
 
-/// Legenda nakładki „mapa krętości”.
-///
-/// Bez niej kolorowe kreski są ozdobą: nikt nie zgadnie, czy różowy znaczy
-/// „kręte”, czy „zamknięte”. Progi biorą się z tej samej miary, co encoded
-/// value `curvature` w GraphHopperze (beeline/długość), więc warstwa
-/// i profile mówią o tym samym.
-class CurvyLegend extends StatelessWidget {
+class CurvyLegend extends StatefulWidget {
   const CurvyLegend({super.key});
 
   @override
+  State<CurvyLegend> createState() => _CurvyLegendState();
+}
+
+class _CurvyLegendState extends State<CurvyLegend> {
+  bool _expanded = false;
+
+  @override
   Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: context.tokens.onMapSurface,
-        borderRadius: MotoRadius.md,
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-            horizontal: MotoSpace.md, vertical: MotoSpace.sm),
-        // Wrap, a nie Row: trzy podpisy nie mieszczą się w jednym rzędzie
-        // na wąskim telefonie, a przy powiększonej czcionce systemowej tym
-        // bardziej. Drugi rząd kosztuje kilkanaście pikseli mapy —
-        // ścieśniony do nieczytelności podpis kosztuje całą legendę.
-        child: Wrap(
-          spacing: MotoSpace.md,
-          runSpacing: MotoSpace.xs,
-          alignment: WrapAlignment.center,
-          children: [
-            for (final band in MapStyle.curvyLegend)
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 18,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: Color(band.color),
-                      borderRadius: MotoRadius.sm,
-                    ),
-                  ),
-                  const SizedBox(width: MotoSpace.sm),
-                  Text(band.label,
-                      style: Theme.of(context).textTheme.labelSmall),
-                ],
-              ),
-          ],
+    return Material(
+      color: context.tokens.onMapSurface,
+      borderRadius: MotoRadius.md,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => setState(() => _expanded = !_expanded),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+              horizontal: MotoSpace.md, vertical: MotoSpace.sm),
+          child: _expanded
+              ? Wrap(
+                  spacing: MotoSpace.md,
+                  runSpacing: MotoSpace.xs,
+                  alignment: WrapAlignment.start,
+                  children: [
+                    for (final band in MapStyle.curvyLegend)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _BandSwatch(color: band.color),
+                          const SizedBox(width: MotoSpace.sm),
+                          Text(band.label,
+                              style: Theme.of(context).textTheme.labelSmall),
+                        ],
+                      ),
+                  ],
+                )
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (var i = 0; i < MapStyle.curvyLegend.length; i++) ...[
+                      if (i > 0) const SizedBox(width: MotoSpace.xs),
+                      _BandSwatch(color: MapStyle.curvyLegend[i].color),
+                    ],
+                  ],
+                ),
         ),
       ),
     );
   }
+}
+
+class _BandSwatch extends StatelessWidget {
+  const _BandSwatch({required this.color});
+
+  final int color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 18,
+        height: 4,
+        decoration: BoxDecoration(
+          color: Color(color),
+          borderRadius: MotoRadius.sm,
+        ),
+      );
 }

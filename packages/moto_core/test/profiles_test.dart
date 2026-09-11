@@ -20,9 +20,13 @@ void main() {
       }
     });
 
-    test('gravel niesie ostrzeżenie dla UI', () {
-      final p = RouteProfile.fromJsonString('gravel', _load('gravel'));
-      expect(p.warning, isNotNull);
+    test('gravel wymaga ostrzeżenia przed użyciem', () {
+      // Rdzeń mówi TYLKO że ostrzec trzeba; zdanie („nawierzchnia
+      // nieutwardzona…”) składa warstwa językowa aplikacji.
+      expect(RouteProfile.fromJsonString('gravel', _load('gravel')).needsWarning,
+          isTrue);
+      expect(RouteProfile.fromJsonString('curvy', _load('curvy')).needsWarning,
+          isFalse);
     });
 
     test('custom model nie zawiera _comment', () {

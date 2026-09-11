@@ -23,13 +23,18 @@ Pobrany region daje mapę, kafle routingu i bazę krętych korytarzy —
 każde do pobrania osobno, bo graf waży kilkakrotnie więcej niż reszta.
 Korytarze działają na urządzeniu, więc pętle snapują do krętych dróg
 bez zasięgu. Silnik na telefonie to Valhalla zbudowana ze źródeł
-(`libvalhalla_ffi.so`, submoduł przypięty SHA), wołana przez `dart:ffi`
-z izolaty roboczej — na fizycznym telefonie jeszcze nie jeździła.
+(`libvalhalla_ffi.so` na Androidzie, `valhalla_ffi.xcframework` na iOS;
+submoduł przypięty SHA), wołana przez `dart:ffi` z izolaty roboczej —
+na fizycznym telefonie jeszcze nie jeździła. Wymaga Androida z arm64
+albo **iOS 16.4**: Valhalla stoi na C++20, a Apple daje potrzebne symbole
+dopiero od 16.3.
 
 Trasa policzona na telefonie **różni się** od tej z instancji: silnik
 offline nie zna krętości dróg, więc zakręty biorą się z bazy korytarzy.
-Aplikacja mówi to wprost przy każdej takiej trasie, zamiast pozwolić
-odkryć to w Bieszczadach.
+Przewyższenia liczy się z osobnego rastra wysokości w paczce regionu
+(oczko ~280 m), więc są przybliżone — a bez pobranego rastra nie ma ich
+wcale. Aplikacja mówi to wprost przy każdej takiej trasie, zamiast
+pozwolić odkryć to w Bieszczadach.
 
 ## Dlaczego jeszcze jeden planer
 
@@ -80,7 +85,7 @@ Instancja wystawia **jeden port — 8080**. Wszystko idzie przez Caddy:
 | `/regions.json` | co da się pobrać na telefon i ile to waży |
 | `/corridors` | kręte drogi w promieniu od punktu (dla generatora pętli) |
 | `/hazards.geojson` | fotoradary i miejsca podwyższonego ryzyka (opcjonalne) |
-| `/geocode` | wyszukiwanie miejsc (lokalny indeks; Photon jako alternatywa, profil `full`) |
+| `/geocode` | wyszukiwanie miejsc (lokalny indeks; Photon jako alternatywa, profil `full`). Numery domów za `GEOCODE_ADDRESSES=1`, literówki wybaczane |
 | `/poi` | miejsca z OSM dla planowania zdaniem (profil `ai`) |
 | `/ai` | proxy do modelu językowego, zgodne z OpenAI (profil `ai`) |
 | `:1883` / `:9001` | MQTT jazdy w grupie |
@@ -89,6 +94,10 @@ Reszta usług słucha tylko na `127.0.0.1` — telefon nie ma do nich dostępu
 i nie powinien mieć.
 
 Aplikacja: wskaż w ustawieniach adres swojej instancji.
+
+Operator publicznej instancji: [`server/OPERATOR.md`](server/OPERATOR.md) —
+co przechodzi przez brokera, jak długo żyje i jak ustawić `privacy.model`
+oraz `api_version`.
 
 Minimum sprzętowe dla Polski: 8 GB RAM, 20 GB dysku.
 

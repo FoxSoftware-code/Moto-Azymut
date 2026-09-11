@@ -18,14 +18,22 @@ class TtsSpeaker implements Speaker {
     await _tts.setSpeechRate(0.55);
     // Zapowiedź nawigacyjna przerywa muzykę, zamiast się z nią mieszać —
     // w kasku to różnica między „w prawo” a szumem.
-    await _tts.setQueueMode(1);
+    try {
+      await _tts.setQueueMode(1);
+    } on Object catch (_) {
+      // Symulator iOS nie ma kanału flutter_tts — mowa milczy, nawigacja jedzie.
+    }
     _configured = true;
   }
 
   @override
   Future<void> say(String phrase) async {
-    await _configure();
-    await _tts.speak(phrase);
+    try {
+      await _configure();
+      await _tts.speak(phrase);
+    } on Object catch (_) {
+      // Symulator bez TTS — nawigacja jedzie dalej bez mowy.
+    }
   }
 
   @override

@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../geo.dart';
 import '../models.dart';
 import '../routing/routing_provider.dart';
+import '../routing/routing_reason.dart';
 import 'geocoder.dart';
 
 /// Miejsca w promieniu punktu — czyli pytanie „co tu jest?", a nie
@@ -85,7 +86,7 @@ class HttpPlaceSource implements PlaceSource {
     if (!reply.ok) {
       throw RoutingException(
         RoutingErrorKind.server,
-        'Szukanie miejscowości odpowiedziało błędem ${reply.statusCode}.',
+        PlacesFailed(reply.statusCode),
       );
     }
     return parse(reply.body);

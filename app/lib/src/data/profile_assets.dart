@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:moto_core/moto_core.dart';
 
+import '../text/routing_text.dart';
+
 /// Wczytuje profile z assetów.
 ///
 /// Pliki są kopią katalogu `profiles/` z korzenia repo — Flutter nie
@@ -22,7 +24,10 @@ class ProfileAssets {
     final profiles = <RouteProfile>[];
     for (final id in wanted.isEmpty ? ids : wanted) {
       final source = await loader.loadString('assets/profiles/$id.json');
-      profiles.add(RouteProfile.fromJsonString(id, source));
+      // Etykieta jest tekstem dla użytkownika, więc nadaje ją warstwa
+      // językowa aplikacji — rdzeń zna wyłącznie `id`.
+      profiles.add(
+          RouteProfile.fromJsonString(id, source, label: profileLabel(id)));
     }
     return profiles;
   }

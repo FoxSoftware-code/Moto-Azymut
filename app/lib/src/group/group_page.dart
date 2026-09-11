@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:moto_core/moto_core.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../data/instance_config.dart';
+import '../text/pl_phrases.dart';
 import '../ui/ui.dart';
 import 'group_controller.dart';
 import 'group_invites.dart';
@@ -18,6 +20,7 @@ class GroupPage extends StatelessWidget {
     super.key,
     required this.controller,
     required this.invite,
+    this.privacyModel = PrivacyModel.operatorEphemeral,
     this.invites = const GroupInvites(),
     this.onLeave,
     this.onScan,
@@ -27,6 +30,10 @@ class GroupPage extends StatelessWidget {
 
   final GroupController controller;
   final GroupInvite invite;
+
+  /// Deklaracja prywatności z `instance.json` — decyduje o copy pod tytułem.
+  final PrivacyModel privacyModel;
+
   final GroupInvites invites;
 
   /// Wyjście z grupy. Osobne od `controller.leave()`, bo poza rozłączeniem
@@ -43,8 +50,7 @@ class GroupPage extends StatelessWidget {
         animation: controller,
         builder: (context, _) => SettingsScaffold(
           title: 'Jazda w grupie',
-          subtitle: 'Pozycje są widoczne tylko przez czas wyjazdu. '
-              'Nic nie jest nigdzie zapisywane, nie ma kont i nie ma historii.',
+          subtitle: PlStatusPhrases.groupPrivacySubtitle(privacyModel),
           bottom: onLeave == null
               ? null
               : FilledButton.tonalIcon(
@@ -250,7 +256,7 @@ class _Alerty extends StatelessWidget {
                   GroupAlertKind.silent => StatusTone.warning,
                   GroupAlertKind.stopped => StatusTone.info,
                 },
-                message: alert.alert.message,
+                message: PlStatusPhrases.groupAlert(alert.alert),
               ),
               const SizedBox(height: MotoSpace.sm),
             ],

@@ -5,6 +5,7 @@
 library;
 
 export 'components/busy_chip.dart';
+export 'components/empty_action.dart';
 export 'components/empty_state.dart';
 export 'components/hazard_marker.dart';
 export 'components/info_row.dart';

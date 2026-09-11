@@ -19,6 +19,7 @@ class OfflineRoutingPage extends StatefulWidget {
     required this.hasEngine,
     required this.regionsWithGraph,
     required this.hasCorridors,
+    required this.hasElevation,
   });
 
   final RoutingMode mode;
@@ -34,6 +35,10 @@ class OfflineRoutingPage extends StatefulWidget {
   /// są wyraźnie prostsze — to nie jest drobiazg, tylko główny nośnik
   /// krętości bez zasięgu.
   final bool hasCorridors;
+
+  /// Czy raster wysokości jest na telefonie. Bez niego trasa offline nie
+  /// podaje przewyższeń w ogóle — z nim podaje przybliżone.
+  final bool hasElevation;
 
   @override
   State<OfflineRoutingPage> createState() => _OfflineRoutingPageState();
@@ -135,8 +140,10 @@ class _OfflineRoutingPageState extends State<OfflineRoutingPage> {
               const InfoRow(
                 icon: Icons.terrain,
                 text: 'Profil „Zakręty w górach” bez zasięgu schodzi do '
-                    '„Maksimum zakrętów”: silnik nie zna nachyleń, '
-                    'a korytarze nie mają wysokości.',
+                    '„Maksimum zakrętów”: silnik nie umie premiować '
+                    'podjazdów, a baza korytarzy nie zna wysokości. '
+                    'Przewyższenia gotowej trasy to osobna sprawa — te '
+                    'potrafimy policzyć.',
               ),
               const InfoRow(
                 icon: Icons.alt_route,
@@ -144,10 +151,16 @@ class _OfflineRoutingPageState extends State<OfflineRoutingPage> {
                     'pokrętło na drogi główne i nie odróżnia wojewódzkiej '
                     'od powiatowej.',
               ),
-              const InfoRow(
+              InfoRow(
                 icon: Icons.trending_up,
-                text: 'Przewyższeń trasa z telefonu nie podaje w ogóle — '
-                    'lepsze to niż zero udające płaską trasę.',
+                text: widget.hasElevation
+                    ? 'Przewyższenia liczymy z rastra wysokości o oczku '
+                        'około 280 m — zgrubniej niż instancja, która ma '
+                        'pełne dane. Liczba jest przybliżona, ale nie '
+                        'zmyślona.'
+                    : 'Przewyższeń trasa z telefonu nie podaje w ogóle: '
+                        'rastra wysokości nie ma na telefonie. Dobierz go '
+                        'na ekranie regionów.',
               ),
               const InfoRow(
                 icon: Icons.loop,

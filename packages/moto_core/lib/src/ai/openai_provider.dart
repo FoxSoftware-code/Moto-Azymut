@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../models.dart';
+import 'ai_reason.dart';
 import '../routing/routing_provider.dart';
 import 'ai_provider.dart';
 
@@ -8,13 +9,15 @@ import 'ai_provider.dart';
 /// błąd routingu: trasa bez opisu jest nadal trasą, a prompt, którego model
 /// nie zrozumiał, to nie jest zerwana sieć.
 class AiException implements Exception {
-  AiException(this.message, {this.details});
+  AiException(this.reason, {this.details});
 
-  final String message;
+  final AiReason reason;
   final Object? details;
 
+  /// **Techniczne, do logu.** Zdanie dla użytkownika składa aplikacja
+  /// z [reason] — nazwa typu nim nie jest.
   @override
-  String toString() => 'AiException: $message';
+  String toString() => 'AiException: ${reason.runtimeType}';
 }
 
 /// Klient dowolnego endpointu zgodnego z OpenAI (`/chat/completions`).
@@ -63,7 +66,7 @@ class OpenAiCompatibleProvider implements AiProvider {
   Future<TripIntent> parseIntent(String prompt) async {
     final trimmed = prompt.trim();
     if (trimmed.isEmpty) {
-      throw AiException('Pusty opis wycieczki.');
+      throw AiException(const EmptyPrompt());
     }
 
     final content = await _chat(
@@ -103,7 +106,7 @@ class OpenAiCompatibleProvider implements AiProvider {
       maxTokens: 300,
     );
     final text = content.trim();
-    if (text.isEmpty) throw AiException('Model nie zwrócił opisu.');
+    if (text.isEmpty) throw AiException(const NoDescription());
     return text;
   }
 
@@ -185,26 +188,26 @@ class OpenAiCompatibleProvider implements AiProvider {
         },
       );
     } on Object catch (e) {
-      throw AiException('Nie udało się połączyć z warstwą AI.', details: e);
+      throw AiException(const AiUnreachable(), details: e);
     }
 
     if (!reply.ok) {
       throw AiException(
-        _errorMessage(reply),
+        _reasonFor(reply),
         details: reply.body,
       );
     }
 
     final decoded = jsonDecode(reply.body);
-    if (decoded is! Map) throw AiException('Model odpowiedział nie po swojemu.');
+    if (decoded is! Map) throw AiException(const MalformedAiResponse());
     final choices = decoded['choices'];
     if (choices is! List || choices.isEmpty) {
-      throw AiException('Model nie zwrócił odpowiedzi.');
+      throw AiException(const MalformedAiResponse());
     }
     final message = (choices.first as Map)['message'];
     final content = message is Map ? message['content'] : null;
     if (content is! String) {
-      throw AiException('Model nie zwrócił tekstu.');
+      throw AiException(const MalformedAiResponse());
     }
     return content;
   }
@@ -218,7 +221,7 @@ class OpenAiCompatibleProvider implements AiProvider {
     return baseUrl.replace(path: path);
   }
 
-  static String _errorMessage(HttpReply reply) {
+  static AiReason _reasonFor(HttpReply reply) {
     // Komunikat dostawcy bywa jedyną informacją, co jest nie tak
     // (zły model, brak klucza, wyczerpany limit) — szkoda go tracić.
     try {
@@ -226,16 +229,16 @@ class OpenAiCompatibleProvider implements AiProvider {
       final error = decoded is Map ? decoded['error'] : null;
       final message = error is Map ? error['message'] : error;
       if (message is String && message.trim().isNotEmpty) {
-        return 'Warstwa AI: ${message.trim()}';
+        return AiProviderMessage(message.trim());
       }
     } on Object catch (_) {
       // Ciało nie było JSON-em — zostaje sam kod.
     }
     return switch (reply.statusCode) {
-      401 || 403 => 'Warstwa AI odrzuciła klucz.',
-      404 => 'Pod tym adresem nie ma endpointu zgodnego z OpenAI.',
-      429 => 'Warstwa AI odmawia — za dużo zapytań.',
-      _ => 'Warstwa AI odpowiedziała błędem ${reply.statusCode}.',
+      401 || 403 => const AiKeyRejected(),
+      404 => const AiEndpointNotFound(),
+      429 => const AiRateLimited(),
+      _ => AiHttpError(reply.statusCode),
     };
   }
 
@@ -253,8 +256,8 @@ class OpenAiCompatibleProvider implements AiProvider {
       if (decoded is Map<String, Object?>) return decoded;
       if (decoded is Map) return decoded.cast<String, Object?>();
     } on FormatException catch (e) {
-      throw AiException('Model nie zwrócił poprawnego JSON-a.', details: e);
+      throw AiException(const MalformedAiResponse(), details: e);
     }
-    throw AiException('Model nie zwrócił obiektu.');
+    throw AiException(const MalformedAiResponse());
   }
 }

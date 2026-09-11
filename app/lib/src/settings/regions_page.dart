@@ -306,6 +306,7 @@ class _RozbicieRozmiarow extends StatelessWidget {
     RegionKind.curvy: 'krętość',
     RegionKind.graph: 'routing',
     RegionKind.corridors: 'korytarze',
+    RegionKind.elevation: 'wysokości',
   };
 
   @override

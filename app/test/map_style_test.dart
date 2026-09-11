@@ -107,7 +107,9 @@ void main() {
     test('styl parsuje się rendererem używanym w aplikacji', () {
       final theme = vtr.ThemeReader().read(curvy);
       expect(theme.layers, isNotEmpty);
-      for (final zoom in [8.0, 12.0, 14.0]) {
+      // Renderer nie wspiera circle — poniżej z12 nakładka milczy.
+      expect(theme.atZoom(8.0).layers, isEmpty, reason: 'zoom 8');
+      for (final zoom in [12.0, 14.0]) {
         expect(theme.atZoom(zoom).layers, isNotEmpty, reason: 'zoom $zoom');
       }
     });
@@ -124,7 +126,16 @@ void main() {
 
     test('nakładka nie zamalowuje mapy pod spodem', () {
       // Warstwa 'background' zasłoniłaby drogi, po których się jedzie.
-      expect(layers().map((l) => l['type']), everyElement('line'));
+      expect(layers().map((l) => l['type']), isNot(contains('background')));
+    });
+
+    test('linie krętości od z12 — poniżej bez szumu', () {
+      final lineLayers = layers().where((l) => l['type'] == 'line');
+      expect(lineLayers, isNotEmpty);
+      expect(layers().where((l) => l['type'] == 'circle'), isEmpty);
+      for (final layer in lineLayers) {
+        expect(layer['minzoom'], 12);
+      }
     });
 
     test('legenda mówi prawdę o kolorach warstwy', () {
@@ -148,9 +159,10 @@ void main() {
         }
       }
       thresholds.sort();
-      expect(thresholds, [0.7, 0.7, 0.82, 0.82],
-          reason: 'każdy próg musi występować parami: koniec pasma '
-              'i początek następnego');
+      expect(thresholds.where((t) => (t - 0.7).abs() < 0.001).length, 2,
+          reason: 'próg 0.7 w każdym paśmie line');
+      expect(thresholds.where((t) => (t - 0.82).abs() < 0.001).length, 2,
+          reason: 'próg 0.82 w każdym paśmie line');
     });
   });
 }

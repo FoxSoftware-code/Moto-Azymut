@@ -87,6 +87,25 @@ else
   echo "    (brak dockera - pomijam kafle routingu offline)"
 fi
 
+# --- 3c. Raster wysokosci (offline) ------------------------------------------
+# Przewyzszenia trasy liczonej na telefonie. Valhalla nie podaje ich w /route,
+# a jej elevation_interval i tak wymagalby danych wysokosciowych na urzadzeniu -
+# wiec wysylamy raster i probkujemy go sami po geometrii trasy.
+# Zrodlem sa te same pliki SRTM, ktorych uzywa GraphHopper (server/data/elevation).
+# Krok MIEKKI, jak kafle Valhalli wyzej: bez SRTM pipeline idzie dalej, a region
+# po prostu nie oglasza tego pliku w regions.json.
+ELEVATION_DIR="${ELEVATION_DIR:-$DATA_DIR/elevation}"
+if [ -d "$ELEVATION_DIR" ] && [ -f "tiles/${NAME}.pmtiles" ]; then
+  echo "==> Raster wysokosci"
+  python3 "$HERE/elevation_index.py" \
+    --pmtiles "tiles/${NAME}.pmtiles" \
+    --hgt "$ELEVATION_DIR" \
+    --output "offline/elevation_${NAME}.bin" \
+    || echo "    (raster wysokosci pominiety)"
+else
+  echo "    (brak $ELEVATION_DIR albo kafli regionu - pomijam raster wysokosci)"
+fi
+
 # --- 4. Korytarze krete ------------------------------------------------------
 # Wyciaga z OSM odcinki o niskiej sinuosity i zapisuje do SQLite z R-tree.
 # Sluzy generatorowi petli ORAZ warstwie wizualnej "mapa kretosci".
@@ -141,9 +160,13 @@ python3 "$HERE/poi_to_sqlite.py" \
 # ktory wazy 86 MB. Ten indeks liczy sie z tego samego pliku i wazy kilka MB,
 # a odpowiada w ksztalcie Photona, wiec aplikacja nie widzi roznicy.
 echo "==> Buduje indeks geokodera"
+# GEOCODE_ADDRESSES=1 dolozy numery domow (kind=address). Domyslnie ich nie
+# ma: to setki tysiecy wezlow addr:* na region, a punkt startowy trasy
+# wybiera sie zwykle z mapy. O rozmiar bazy dba administrator instancji.
 python3 "$HERE/geocode_index.py" \
   --input "${NAME}-latest.osm.pbf" \
   --output "geocode_${NAME}.sqlite" \
+  ${GEOCODE_ADDRESSES:+--addresses} \
   ${REGION_LABEL:+--state "$REGION_LABEL"} \
   ${GEOCODE_COUNTRY:+--country "$GEOCODE_COUNTRY"}
 
@@ -210,6 +233,12 @@ m["endpoints"]["corridors"] = "/corridors"
 has_graph = os.path.exists(
     os.path.join(data_dir, "offline", "valhalla_%s.tar" % name))
 m["capabilities"]["offline_routing"] = has_graph
+# Przewyzszenia bez zasiegu. Osobna zdolnosc, bo raster wysokosci powstaje
+# tylko wtedy, gdy instancja ma pliki SRTM - a trasa offline liczy sie
+# i bez niego, po prostu bez przewyzszen.
+has_elevation = os.path.exists(
+    os.path.join(data_dir, "offline", "elevation_%s.bin" % name))
+m["capabilities"]["elevation_offline"] = has_elevation
 # Katalog regionow offline. Pusty katalog to brak zdolnosci - lepiej, zeby
 # aplikacja nie pokazywala ekranu pobierania, niz zeby pokazala pusta liste.
 regions_path = os.path.join(os.path.dirname(path), "regions.json")

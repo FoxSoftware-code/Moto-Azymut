@@ -1,4 +1,6 @@
+import '../geo.dart';
 import '../models.dart';
+import '../track/recorded_track.dart';
 
 /// Eksport do GPX 1.1.
 ///
@@ -63,6 +65,66 @@ class GpxExporter {
       ..writeln('  </trk>')
       ..writeln('</gpx>');
     return sb.toString();
+  }
+
+  /// Eksport nagranego śladu z opcjonalnymi znacznikami czasu na punktach.
+  String exportRecordedTrack(RecordedTrack track) {
+    final positions = track.positions;
+    final sb = StringBuffer()
+      ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
+      ..writeln('<gpx version="1.1" creator="${_esc(creator)}"')
+      ..writeln('     xmlns="http://www.topografix.com/GPX/1/1"')
+      ..writeln('     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"')
+      ..writeln('     xsi:schemaLocation="http://www.topografix.com/GPX/1/1 '
+          'http://www.topografix.com/GPX/1/1/gpx.xsd">')
+      ..writeln('  <metadata>')
+      ..writeln('    <name>${_esc(track.name)}</name>')
+      ..writeln('    <desc>${_esc(_describeTrack(track))}</desc>')
+      ..writeln('    <time>${track.startedAt.toIso8601String()}</time>')
+      ..writeln('    <copyright author="OpenStreetMap contributors">')
+      ..writeln('      <license>$_osmLicenseUrl</license>')
+      ..writeln('    </copyright>')
+      ..writeln('    <link href="$_osmLicenseUrl">')
+      ..writeln('      <text>$_attribution</text>')
+      ..writeln('    </link>');
+
+    if (positions.isNotEmpty) {
+      final b = BBox.of(positions);
+      sb.writeln('    <bounds minlat="${_num(b.minLat)}" minlon="${_num(b.minLon)}" '
+          'maxlat="${_num(b.maxLat)}" maxlon="${_num(b.maxLon)}"/>');
+    }
+    sb.writeln('  </metadata>');
+
+    sb
+      ..writeln('  <trk>')
+      ..writeln('    <name>${_esc(track.name)}</name>')
+      ..writeln('    <trkseg>');
+    for (final point in track.points) {
+      sb.write('      <trkpt lat="${_num(point.position.lat)}" '
+          'lon="${_num(point.position.lon)}"');
+      final time = point.time;
+      if (time != null) {
+        sb
+          ..writeln('>')
+          ..writeln('        <time>${time.toUtc().toIso8601String()}</time>')
+          ..writeln('      </trkpt>');
+      } else {
+        sb.writeln('/>');
+      }
+    }
+    sb
+      ..writeln('    </trkseg>')
+      ..writeln('  </trk>')
+      ..writeln('</gpx>');
+    return sb.toString();
+  }
+
+  String _describeTrack(RecordedTrack track) {
+    final km = (track.computedDistanceM / 1000).toStringAsFixed(1);
+    final h = track.durationS ~/ 3600;
+    final min = (track.durationS % 3600) ~/ 60;
+    final time = h > 0 ? '$h h $min min' : '$min min';
+    return '$km km, $time. $_attribution';
   }
 
   String _describe(Route route) {

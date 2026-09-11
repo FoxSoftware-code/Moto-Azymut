@@ -1,7 +1,9 @@
-# Prog systemu. AppDelegate juz zaklada 13 (rozgalezienie na
-# `manager.authorizationStatus` dostepne od 14), a camera_avfoundation
-# wymaga co najmniej 12 - wpisane wprost, zeby CocoaPods nie zgadywal.
-platform :ios, '13.0'
+# Prog systemu. Wyznacza go silnik offline, nie Flutter i nie wtyczki:
+# Valhalla 3.8 stoi na C++20, a `std::format` na chrono siega po `std::to_chars`
+# dla long double - Apple oznacza te funkcje jako niedostepna ponizej iOS 16.3.
+# Ponizej tego progu libvalhalla_ffi.a nie kompiluje sie w ogole, wiec 13.0
+# bylo progiem, przy ktorym aplikacja z silnikiem nie powstaje.
+platform :ios, '16.4'
 
 # CocoaPods analytics sends network stats synchronously affecting flutter build latency.
 ENV['COCOAPODS_DISABLE_STATS'] = 'true'

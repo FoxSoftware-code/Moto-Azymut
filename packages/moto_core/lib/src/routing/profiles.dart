@@ -11,7 +11,7 @@ class RouteProfile {
     required this.id,
     required this.label,
     required this.baseModel,
-    this.warning,
+    this.needsWarning = false,
   });
 
   /// Parsuje zawartość pliku `profiles/<id>.json`.
@@ -22,33 +22,28 @@ class RouteProfile {
     }
     return RouteProfile(
       id: id,
-      label: label ?? _defaultLabels[id] ?? id,
+      label: label ?? id,
       baseModel: decoded,
-      warning: _warnings[id],
+      // Ostrzeżenie zależy od profilu, ale jego treść to zdanie dla
+      // użytkownika — nadaje je warstwa językowa aplikacji.
+      needsWarning: _needWarning.contains(id),
     );
   }
 
   final String id;
+
+  /// Nazwa do pokazania. Bez tłumaczenia z aplikacji zostaje samo `id` —
+  /// brzydko, ale uczciwie: rdzeń nie zna języka użytkownika.
   final String label;
 
   /// Surowy custom model z pliku, razem z `_comment`.
   final Map<String, Object?> baseModel;
 
-  /// Ostrzeżenie pokazywane przed użyciem (szutry nie są dla każdej maszyny).
-  final String? warning;
+  /// Czy profil wymaga ostrzeżenia przed użyciem (szutry nie są dla każdej
+  /// maszyny). Samo zdanie składa aplikacja.
+  final bool needsWarning;
 
-  static const _defaultLabels = {
-    'direct': 'Szybki dojazd',
-    'backroads': 'Boczne drogi',
-    'curvy': 'Maksimum zakrętów',
-    'curvy_hills': 'Serpentyny górskie',
-    'gravel': 'Szutry',
-  };
-
-  static const _warnings = {
-    'gravel': 'Trasa poprowadzi po nawierzchni nieutwardzonej. '
-        'Nie każdy motocykl i nie każda opona to udźwignie.',
-  };
+  static const _needWarning = {'gravel'};
 
   String get comment => (baseModel['_comment'] as String?) ?? '';
 

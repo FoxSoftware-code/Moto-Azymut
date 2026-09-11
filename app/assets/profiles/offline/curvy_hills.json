@@ -17,6 +17,6 @@
     "max_curvature": 0.88,
     "max_via": 8
   },
-  "difference": "Silnik na telefonie nie zna ani kretosci, ani nachylen, a baza korytarzy nie ma wysokosci - offline nie ma czym premiowac serpentyn.",
+  "difference": "Silnik na telefonie nie zna kretosci ani nachylen, a baza korytarzy nie ma wysokosci - offline nie ma czym premiowac serpentyn i profil schodzi do „Maksimum zakretow\". Przewyzszenia gotowej trasy to co innego: te liczymy z rastra wysokosci, o ile jest pobrany.",
   "degraded_to": "curvy"
 }

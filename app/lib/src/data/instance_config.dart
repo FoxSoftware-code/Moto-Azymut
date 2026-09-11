@@ -2,6 +2,19 @@ import 'dart:convert';
 
 import 'package:moto_core/moto_core.dart';
 
+/// Jak instancja deklaruje przechowywanie danych jazdy w grupie.
+///
+/// Wartość pochodzi z `privacy.model` w `instance.json`. Brak pola albo
+/// nieznana wartość → [operatorEphemeral] (bezpieczniejszy copy dla URL
+/// wpisanego ręcznie albo serwera kolegi).
+enum PrivacyModel {
+  /// Niemodyfikowany stos referencyjny z repozytorium.
+  referenceEphemeral,
+
+  /// Publiczna lub cudza instancja — aplikacja cytuje deklarację operatora.
+  operatorEphemeral,
+}
+
 /// Opis instancji, z którą gadamy. Pochodzi z `GET /instance.json`.
 ///
 /// Aplikacja nie zakłada niczego o serwerze: ani że ma mapę krętości,
@@ -13,9 +26,12 @@ class InstanceConfig {
     this.region,
     this.dataBuilt,
     this.attribution = '(c) OpenStreetMap contributors, ODbL',
+    this.apiVersion,
+    this.privacyModel = PrivacyModel.operatorEphemeral,
     this.capabilities = const {},
     this.endpoints = const {},
     this.profileIds = const ['direct', 'backroads', 'curvy', 'curvy_hills', 'gravel'],
+    this.raw,
   });
 
   factory InstanceConfig.fromJson(Uri baseUrl, String body) {
@@ -25,9 +41,12 @@ class InstanceConfig {
     }
     return InstanceConfig(
       baseUrl: baseUrl,
+      raw: body,
       name: json['name'] as String? ?? 'Instancja',
       region: json['region'] as String?,
       dataBuilt: json['data_built'] as String?,
+      apiVersion: _parseApiVersion(json['api_version']),
+      privacyModel: _parsePrivacyModel(json['privacy']),
       attribution: json['attribution'] as String? ??
           '(c) OpenStreetMap contributors, ODbL',
       capabilities: _boolMap(json['capabilities']),
@@ -35,6 +54,19 @@ class InstanceConfig {
       profileIds: (json['profiles'] as List?)?.cast<String>() ??
           const ['direct', 'backroads', 'curvy', 'curvy_hills', 'gravel'],
     );
+  }
+
+  static int? _parseApiVersion(Object? raw) {
+    if (raw is int) return raw;
+    if (raw is num) return raw.toInt();
+    return null;
+  }
+
+  static PrivacyModel _parsePrivacyModel(Object? raw) {
+    if (raw is! Map) return PrivacyModel.operatorEphemeral;
+    final model = raw['model'];
+    if (model == 'reference_ephemeral') return PrivacyModel.referenceEphemeral;
+    return PrivacyModel.operatorEphemeral;
   }
 
   static Map<String, bool> _boolMap(Object? raw) => {
@@ -55,10 +87,27 @@ class InstanceConfig {
   /// Data przebudowy danych. Pokazywana wprost — użytkownik ma wiedzieć,
   /// czy jedzie po mapie sprzed roku.
   final String? dataBuilt;
+
+  /// Wersja API deklarowana przez instancję. `null` traktujemy jak starszą
+  /// od aplikacji — handshake bez tego pola nie gwarantuje kompatybilności.
+  final int? apiVersion;
+
+  /// Deklaracja prywatności z `instance.json` — decyduje o copy jazdy w grupie.
+  final PrivacyModel privacyModel;
+
   final String attribution;
   final Map<String, bool> capabilities;
   final Map<String, String> endpoints;
   final List<String> profileIds;
+
+  /// Ciało odpowiedzi, z której ten opis powstał. `null` dla konfiguracji
+  /// złożonej w kodzie (testy, wartości domyślne).
+  ///
+  /// Trzymamy surowy tekst, a nie własny serializator: aplikacja ma odtworzyć
+  /// **to, co powiedział serwer**, łącznie z polami, których jeszcze nie zna.
+  /// Dzięki temu zapamiętany opis wraca przez to samo [InstanceConfig.fromJson],
+  /// co odpowiedź z sieci — jedna ścieżka parsowania, jeden zestaw błędów.
+  final String? raw;
 
   bool can(String capability) => capabilities[capability] ?? false;
 

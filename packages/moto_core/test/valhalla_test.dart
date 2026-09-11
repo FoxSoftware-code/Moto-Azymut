@@ -105,6 +105,19 @@ class _FakeActor implements ValhallaActor {
   }
 }
 
+/// Stok o stalym nachyleniu: wysokosc rosnie z szerokoscia geograficzna.
+/// Prosciej niz raster z pliku, a do sprawdzenia wpiecia wystarcza.
+class _Slope implements ElevationSource {
+  @override
+  double? at(LatLng p) => (p.lat - 50.0) * 100000;
+}
+
+/// Raster, ktory nie zna zadnego punktu trasy.
+class _NoData implements ElevationSource {
+  @override
+  double? at(LatLng p) => null;
+}
+
 class _DeadActor implements ValhallaActor {
   @override
   bool get ready => true;
@@ -208,10 +221,10 @@ void main() {
       final route = parseRouteResponse(_response(), profileId: 'curvy');
 
       expect(route.instructions, hasLength(2));
-      expect(route.instructions.first.sign, ManeuverText.signContinue);
+      expect(route.instructions.first.sign, ManeuverSign.straight);
       // typ 15 to kLeft — pomylenie go z kSlightLeft (16) kazałoby
       // lektorowi powiedzieć „lekko w lewo” przed zwykłym skrętem.
-      expect(route.instructions.last.sign, ManeuverText.signLeft);
+      expect(route.instructions.last.sign, ManeuverSign.left);
       expect(route.instructions.first.streetName, 'Kielecka');
       // Długość manewru też jest w kilometrach.
       expect(route.instructions.first.distanceM, closeTo(5000, 1e-6));
@@ -226,10 +239,58 @@ void main() {
       expect(route.descendM, isNull);
     });
 
-    test('udziału dróg głównych nie znamy z odpowiedzi /route', () {
+    test('bez flagi highway udziału dróg głównych nie znamy', () {
+      // Domyślny fixture nie ma klucza `highway` — starsze kafle albo inny
+      // silnik. Zero znaczyłoby „ani metra po ekspresówce”, a my nie wiemy.
       final route = parseRouteResponse(_response(), profileId: 'curvy');
 
       expect(route.majorRoadShare, isNull);
+    });
+
+    test('udział dróg głównych liczy się z flagi highway, ważony długością', () {
+      final route = parseRouteResponse(
+        _response(maneuvers: [
+          {
+            'type': 1,
+            'instruction': 'Jedź na wschód.',
+            'length': 5.0,
+            'time': 400.0,
+            'begin_shape_index': 0,
+            'highway': false,
+          },
+          {
+            'type': 15,
+            'instruction': 'Wjedź na ekspresówkę.',
+            'length': 15.0,
+            'time': 500.0,
+            'begin_shape_index': 1,
+            'highway': true,
+          },
+        ]),
+        profileId: 'curvy',
+      );
+
+      // 15 z 20 km po ekspresówce. Liczy się długość manewru, nie ich liczba.
+      expect(route.majorRoadShare, closeTo(0.75, 1e-9));
+    });
+
+    test('trasa bez ani jednego manewru highway ma udział zero, nie null', () {
+      final route = parseRouteResponse(
+        _response(maneuvers: [
+          {
+            'type': 1,
+            'instruction': 'Jedź na wschód.',
+            'length': 5.0,
+            'time': 400.0,
+            'begin_shape_index': 0,
+            'highway': false,
+          },
+        ]),
+        profileId: 'curvy',
+      );
+
+      // Tu zero jest prawdą: silnik flagę podał i wyszło, że nic.
+      expect(route.majorRoadShare, 0.0);
     });
 
     test('etapy sklejają się bez zdublowanego punktu na styku', () {
@@ -343,14 +404,14 @@ void main() {
   });
 
   group('błędy silnika', () {
-    ({RoutingErrorKind kind, String message}) blad(int code, String text) {
+    ({RoutingErrorKind kind, RoutingReason reason}) blad(int code, String text) {
       try {
         parseRouteResponse(
           jsonEncode({'error_code': code, 'error': text, 'status_code': 400}),
           profileId: 'curvy',
         );
       } on RoutingException catch (e) {
-        return (kind: e.kind, message: e.message);
+        return (kind: e.kind, reason: e.reason);
       }
       fail('oczekiwano RoutingException');
     }
@@ -359,14 +420,17 @@ void main() {
       final e = blad(171, 'No suitable edges near location');
 
       expect(e.kind, RoutingErrorKind.pointNotFound);
-      expect(e.message, contains('drogi przejezdnej'));
+      expect(e.reason, isA<PointOffRoad>());
+      // Valhalla nie podaje numeru punktu — zmyślony wskazywałby palcem
+      // na niewłaściwy.
+      expect((e.reason as PointOffRoad).pointIndex, isNull);
     });
 
     test('punkt poza kaflami to podpowiedź, żeby dociągnąć region', () {
       final e = blad(154, 'Path distance exceeds the max distance limit');
 
       expect(e.kind, RoutingErrorKind.pointOutOfBounds);
-      expect(e.message, contains('sąsiedni region'));
+      expect(e.reason, isA<PointOutOfRegion>());
     });
 
     test('brak drogi między punktami', () {
@@ -381,7 +445,9 @@ void main() {
 
       expect(e.kind, RoutingErrorKind.server);
       // Oryginalna treść zostaje - inaczej zgłoszenie błędu byłoby ślepe.
-      expect(e.message, contains('coś zupełnie nowego'));
+      // Nie jest tłumaczona: pochodzi z biblioteki natywnej.
+      expect(e.reason, isA<EngineRejected>());
+      expect((e.reason as EngineRejected).engineMessage, 'coś zupełnie nowego');
     });
   });
 
@@ -402,22 +468,22 @@ void main() {
     });
 
     test('lewe i prawe nie są pomylone', () {
-      expect(valhallaSignForType[10], ManeuverText.signRight); // kRight
-      expect(valhallaSignForType[15], ManeuverText.signLeft); // kLeft
-      expect(valhallaSignForType[9], ManeuverText.signSlightRight);
-      expect(valhallaSignForType[16], ManeuverText.signSlightLeft);
-      expect(valhallaSignForType[11], ManeuverText.signSharpRight);
-      expect(valhallaSignForType[14], ManeuverText.signSharpLeft);
+      expect(valhallaSignForType[10], ManeuverSign.right); // kRight
+      expect(valhallaSignForType[15], ManeuverSign.left); // kLeft
+      expect(valhallaSignForType[9], ManeuverSign.slightRight);
+      expect(valhallaSignForType[16], ManeuverSign.slightLeft);
+      expect(valhallaSignForType[11], ManeuverSign.sharpRight);
+      expect(valhallaSignForType[14], ManeuverSign.sharpLeft);
     });
 
     test('zjazdy to trzymanie się pasa, nie skręt', () {
-      expect(valhallaSignForType[20], ManeuverText.signKeepRight); // kExitRight
-      expect(valhallaSignForType[21], ManeuverText.signKeepLeft); // kExitLeft
+      expect(valhallaSignForType[20], ManeuverSign.keepRight); // kExitRight
+      expect(valhallaSignForType[21], ManeuverSign.keepLeft); // kExitLeft
     });
 
     test('zawracanie ma własny znak', () {
-      expect(valhallaSignForType[12], ManeuverText.signUturn);
-      expect(valhallaSignForType[13], ManeuverText.signUturn);
+      expect(valhallaSignForType[12], ManeuverSign.uturn);
+      expect(valhallaSignForType[13], ManeuverSign.uturn);
     });
   });
 
@@ -425,6 +491,7 @@ void main() {
     ValhallaRoutingProvider provider(
       ValhallaActor actor, {
       CorridorRouteShaper? shaper,
+      ElevationSource? elevation,
     }) =>
         ValhallaRoutingProvider(
           actor: actor,
@@ -433,12 +500,45 @@ void main() {
               id: _profile(id),
           },
           shaper: shaper,
+          elevation: elevation,
         );
 
     const punkty = [
       Waypoint(LatLng(50.0, 20.0), kind: WaypointKind.start),
       Waypoint(LatLng(50.02, 20.02), kind: WaypointKind.finish),
     ];
+
+    test('z rastrem wysokości trasa dostaje przewyższenia', () async {
+      // Raster jest opcjonalny i wchodzi PO sparsowaniu odpowiedzi:
+      // silnik dalej nie wie nic o wysokościach, a parser dalej mówi
+      // prawdę o tym, co przyszło.
+      final routing = provider(_FakeActor(_response()), elevation: _Slope());
+
+      final route = await routing.route(punkty, _onlineProfile('curvy'));
+
+      expect(route.ascendM, isNotNull);
+      expect(route.ascendM, greaterThan(0));
+      expect(route.descendM, 0);
+    });
+
+    test('bez rastra przewyższeń dalej nie ma', () async {
+      final routing = provider(_FakeActor(_response()));
+
+      final route = await routing.route(punkty, _onlineProfile('curvy'));
+
+      expect(route.ascendM, isNull);
+      expect(route.descendM, isNull);
+    });
+
+    test('raster nieobejmujący trasy nie dokleja zera', () async {
+      // Trasa wychodząca poza pobrany region ma nie mieć przewyższeń.
+      // Zero byłoby tu „płaską trasą”, czyli konkretnym kłamstwem.
+      final routing = provider(_FakeActor(_response()), elevation: _NoData());
+
+      final route = await routing.route(punkty, _onlineProfile('curvy'));
+
+      expect(route.ascendM, isNull);
+    });
 
     test('liczy trasę i oznacza ją jako policzoną na telefonie', () async {
       final routing = provider(_FakeActor(_response()));
@@ -521,7 +621,7 @@ void main() {
       await expectLater(
         routing.route(punkty, _onlineProfile('curvy')),
         throwsA(isA<RoutingException>()
-            .having((e) => e.message, 'message', contains('pobrany'))),
+            .having((e) => e.reason, 'reason', isA<PhoneEngineNotStarted>())),
       );
     });
 

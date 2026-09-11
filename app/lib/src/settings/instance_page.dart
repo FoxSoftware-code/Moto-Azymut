@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../data/http_transport_impl.dart';
+import '../data/instance_compatibility.dart';
 import '../data/instance_config.dart';
+import '../text/pl_phrases.dart';
 import '../ui/ui.dart';
 
 /// Podanie adresu instancji. Pierwszy ekran przy starcie i jedyne miejsce,
@@ -14,6 +16,7 @@ class InstancePage extends StatefulWidget {
     this.initialUrl,
     this.note,
     required this.onConnected,
+    this.onUseCached,
   });
 
   final HttpClientTransport transport;
@@ -26,6 +29,11 @@ class InstancePage extends StatefulWidget {
   final String? note;
 
   final void Function(InstanceConfig config) onConnected;
+
+  /// Wejście na zapamiętany opis instancji, bez pytania serwera. `null`, gdy
+  /// nie ma czego odtworzyć. To jest wyjście z tego ekranu dla kogoś, kto
+  /// stoi poza zasięgiem z pobranym regionem w telefonie.
+  final VoidCallback? onUseCached;
 
   @override
   State<InstancePage> createState() => _InstancePageState();
@@ -43,6 +51,14 @@ class _InstancePageState extends State<InstancePage> {
     _controller.dispose();
     super.dispose();
   }
+
+  String? _compatibilityBanner(InstanceConfig config) =>
+      switch (InstanceCompatibility(config).status) {
+        ApiCompatibility.serverTooOld =>
+          PlStatusPhrases.instanceOlderThanApp,
+        ApiCompatibility.appTooOld => PlStatusPhrases.appOlderThanInstance,
+        ApiCompatibility.compatible => null,
+      };
 
   Future<void> _probe() async {
     final raw = _controller.text.trim();
@@ -127,6 +143,14 @@ class _InstancePageState extends State<InstancePage> {
                       'na /instance.json.',
                 ),
               ],
+              if (widget.onUseCached != null) ...[
+                const SizedBox(height: MotoSpace.sm),
+                TextButton.icon(
+                  onPressed: _busy ? null : widget.onUseCached,
+                  icon: const Icon(Icons.cloud_off),
+                  label: const Text('Pracuj na zapamiętanej instancji'),
+                ),
+              ],
             ],
           ),
         ),
@@ -163,6 +187,25 @@ class _InstancePageState extends State<InstancePage> {
                     text: 'Dane z dnia: '
                         '${probed.dataBuilt ?? 'brak informacji'}',
                   ),
+                  InfoRow(
+                    icon: Icons.privacy_tip_outlined,
+                    text: 'Deklaracja prywatności: '
+                        '${PlStatusPhrases.privacyModelLabel(probed.privacyModel)}',
+                  ),
+                  InfoRow(
+                    icon: Icons.sync_alt,
+                    text: PlStatusPhrases.apiVersionLine(
+                      probed.apiVersion,
+                      kClientApiVersion,
+                    ),
+                  ),
+                  if (_compatibilityBanner(probed) case final banner?) ...[
+                    const SizedBox(height: MotoSpace.sm),
+                    StatusBanner(
+                      tone: StatusTone.warning,
+                      message: banner,
+                    ),
+                  ],
                   const SizedBox(height: MotoSpace.sm),
                   Wrap(
                     spacing: MotoSpace.sm,

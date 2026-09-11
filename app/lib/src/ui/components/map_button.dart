@@ -14,12 +14,14 @@ class MapButton extends StatelessWidget {
     required this.icon,
     required this.tooltip,
     this.onPressed,
+    this.onLongPress,
     this.selected = false,
   });
 
   final IconData icon;
   final String tooltip;
   final VoidCallback? onPressed;
+  final VoidCallback? onLongPress;
 
   /// Przycisk-przełącznik (mapa krętości, wyciszenie) musi pokazywać stan.
   /// Sama ikona tego nie niesie, a w słońcu i w rękawicy nikt nie będzie
@@ -45,6 +47,7 @@ class MapButton extends StatelessWidget {
       ),
       child: IconButton(
         onPressed: onPressed,
+        onLongPress: onLongPress,
         icon: Icon(icon, color: selected ? scheme.onPrimary : null),
         tooltip: tooltip,
         iconSize: 26,

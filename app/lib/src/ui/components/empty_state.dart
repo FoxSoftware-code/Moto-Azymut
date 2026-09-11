@@ -45,13 +45,28 @@ class EmptyState extends StatelessWidget {
         ],
         if (actions.isNotEmpty) ...[
           const SizedBox(height: MotoSpace.md),
-          Row(
-            children: [
-              for (final action in actions) ...[
-                Expanded(child: action),
-                if (action != actions.last) const SizedBox(width: MotoSpace.sm),
-              ],
-            ],
+          LayoutBuilder(
+            builder: (context, constraints) {
+              // Trzy równe kolumny ściskają etykiety na wąskim telefonie
+              // („Szuk aj", „Pętla spod do mu"). Wrap daje każdemu przyciskowi
+              // tyle miejsca, ile potrzebuje, bez łamania w środku słowa.
+              if (constraints.maxWidth < 420) {
+                return Wrap(
+                  spacing: MotoSpace.sm,
+                  runSpacing: MotoSpace.sm,
+                  children: actions,
+                );
+              }
+              return Row(
+                children: [
+                  for (final action in actions) ...[
+                    Expanded(child: action),
+                    if (action != actions.last)
+                      const SizedBox(width: MotoSpace.sm),
+                  ],
+                ],
+              );
+            },
           ),
         ],
       ],

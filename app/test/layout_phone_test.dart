@@ -20,7 +20,7 @@ import 'package:vector_tile_renderer/vector_tile_renderer.dart' as vtr;
 /// („A RenderFlex overflowed by 220 pixels on the right”).
 ///
 /// Overflow wywala test sam z siebie, więc asercją jest samo narysowanie.
-class _Routing implements core.RoutingProvider {
+class _Routing with core.DefaultRouteAlternatives implements core.RoutingProvider {
   @override
   bool get isOffline => false;
 
@@ -29,7 +29,7 @@ class _Routing implements core.RoutingProvider {
 
   @override
   Future<core.Route> route(List<core.Waypoint> points, core.RouteProfile profile,
-          {core.ProfileTuning tuning = core.ProfileTuning.neutral}) async =>
+          {core.ProfileTuning tuning = core.ProfileTuning.neutral, List<core.BlockedArea> blockedAreas = const []}) async =>
       core.Route(
         points: [for (final w in points) w.position],
         distanceM: 187400,
@@ -166,6 +166,7 @@ void main() {
     final model = _model()
       ..addWaypoint(const core.LatLng(50, 20))
       ..addWaypoint(const core.LatLng(50.9, 21.4));
+    await model.calculate();
 
     await tester.pumpWidget(MaterialApp(
       home: PlannerPage(
@@ -174,9 +175,8 @@ void main() {
         positions: StreamPositionSource(const Stream.empty()),
       ),
     ));
-    await tester.pump();
+    await tester.pumpAndSettle();
 
-    oczekujWidoczny(tester, find.text('Wyznacz trasę'));
     oczekujWidoczny(tester, find.text('Jedź'));
     oczekujWidoczny(tester, find.text('Udostępnij'));
   });
@@ -187,6 +187,7 @@ void main() {
     final model = _model()
       ..addWaypoint(const core.LatLng(50, 20))
       ..addWaypoint(const core.LatLng(50.9, 21.4));
+    await model.calculate();
 
     await tester.pumpWidget(MaterialApp(
       home: MediaQuery(
@@ -198,9 +199,8 @@ void main() {
         ),
       ),
     ));
-    await tester.pump();
+    await tester.pumpAndSettle();
 
-    oczekujWidoczny(tester, find.text('Wyznacz trasę'));
     oczekujWidoczny(tester, find.text('Jedź'));
   });
 
@@ -280,8 +280,8 @@ void main() {
             .first)
         .dy;
 
-    // Krętość jest tu włączona, więc przycisk proponuje jej ukrycie.
-    for (final tooltip in ['Przybliż', 'Oddal', 'Ukryj mapę krętości']) {
+    // Na telefonie bez +/- — pinch wystarczy. Krętość i GPS zostają.
+    for (final tooltip in ['Ukryj mapę krętości', 'Pokaż moją pozycję']) {
       final przycisk = find.ancestor(
         of: find.byTooltip(tooltip),
         matching: find.byType(MapButton),

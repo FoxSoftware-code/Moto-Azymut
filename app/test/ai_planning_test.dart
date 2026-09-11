@@ -2,12 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart' as core;
 import 'package:moto_router/src/data/instance_config.dart';
+import 'package:moto_router/src/text/pl_phrases.dart';
 import 'package:moto_router/src/navigation/position_source.dart';
 import 'package:moto_router/src/planner/planner_model.dart';
 import 'package:moto_router/src/planner/planner_page.dart';
 import 'package:moto_router/src/settings/ai_page.dart';
 
-class _StubRouting implements core.RoutingProvider {
+class _StubRouting with core.DefaultRouteAlternatives implements core.RoutingProvider {
   @override
   bool get isOffline => false;
 
@@ -16,7 +17,7 @@ class _StubRouting implements core.RoutingProvider {
 
   @override
   Future<core.Route> route(List<core.Waypoint> points, core.RouteProfile profile,
-          {core.ProfileTuning tuning = core.ProfileTuning.neutral}) async =>
+          {core.ProfileTuning tuning = core.ProfileTuning.neutral, List<core.BlockedArea> blockedAreas = const []}) async =>
       core.Route(
         points: [for (final p in points) p.position],
         distanceM: 204000,
@@ -54,7 +55,7 @@ class _AngryAi implements core.AiProvider {
 
   @override
   Future<core.TripIntent> parseIntent(String prompt) async =>
-      throw core.AiException('Warstwa AI odrzuciła klucz.');
+      throw core.AiException(const core.AiKeyRejected());
 
   @override
   Future<String> describeRoute(core.RouteSummary summary) async => '';
@@ -100,11 +101,15 @@ final _instance = InstanceConfig(
   name: 'Instancja testowa',
 );
 
-Future<void> _pump(WidgetTester tester, PlannerModel model) async {
+Future<void> _pump(
+  WidgetTester tester,
+  PlannerModel model, {
+  InstanceConfig? instance,
+}) async {
   await tester.pumpWidget(MaterialApp(
     home: PlannerPage(
       model: model,
-      instance: _instance,
+      instance: instance ?? _instance,
       positions: StreamPositionSource(const Stream.empty()),
     ),
   ));
@@ -115,6 +120,25 @@ void main() {
   testWidgets('bez warstwy AI nie ma po niej śladu w UI', (tester) async {
     await _pump(tester, _model());
     expect(find.text('Zdaniem'), findsNothing);
+  });
+
+  testWidgets('starsza instancja pokazuje baner zamiast Zdaniem', (tester) async {
+    final blocked = PlannerModel(
+      routing: _StubRouting(),
+      profiles: _profiles(),
+      tripPlanner: null,
+      aiBlockReason: PlStatusPhrases.instanceOlderThanApp,
+    );
+    await _pump(
+      tester,
+      blocked,
+      instance: InstanceConfig(
+        baseUrl: Uri.parse('http://stara.test'),
+        apiVersion: 0,
+      ),
+    );
+    expect(find.text('Zdaniem'), findsNothing);
+    expect(find.text(PlStatusPhrases.instanceOlderThanApp), findsOneWidget);
   });
 
   testWidgets('zdanie zamienia się w trasę przez miejsca z bazy',

@@ -5,7 +5,7 @@ import 'package:test/test.dart';
 
 /// Silnik zastępczy: zamiast liczyć trasę, łączy punkty łamaną i dokłada
 /// zadany narzut. Pozwala testować sam algorytm pętli bez GraphHoppera.
-class StubRouting implements RoutingProvider {
+class StubRouting with DefaultRouteAlternatives implements RoutingProvider {
   StubRouting({this.detourFactor = 1.25, this.failFor});
 
   final double detourFactor;
@@ -20,10 +20,10 @@ class StubRouting implements RoutingProvider {
 
   @override
   Future<Route> route(List<Waypoint> points, RouteProfile profile,
-      {ProfileTuning tuning = ProfileTuning.neutral}) async {
+      {ProfileTuning tuning = ProfileTuning.neutral, List<BlockedArea> blockedAreas = const []}) async {
     calls++;
     if (failFor?.call(points) ?? false) {
-      throw RoutingException(RoutingErrorKind.pointNotFound, 'stub');
+      throw RoutingException(RoutingErrorKind.pointNotFound, const PointOffRoad());
     }
     // Zagęszczamy łamaną, żeby geometria przypominała trasę.
     final pts = <LatLng>[];
@@ -140,6 +140,10 @@ void main() {
     });
   });
 
+  // Domyślne `k` planera. Fixture'y korytarzy muszą leżeć tam, gdzie planer
+  // ich szuka, więc promień liczą tym samym współczynnikiem co produkcja.
+  final k = LoopPlanner(routing: StubRouting()).circleFactor;
+
   group('LoopPlanner', () {
     test('promień wynika ze wzoru R = D/(2pi)*k', () async {
       final routing = StubRouting();
@@ -149,7 +153,11 @@ void main() {
           distanceM: 200000,
           profile: _profile(),
           seed: 1);
-      final expectedRadius = 200000 / (2 * math.pi) * 0.65;
+      // Współczynnik czytamy z planera, nie wpisujemy liczby: `k` jest do
+      // kalibracji (tool/calibrate_loop.dart), a test sprawdza WZÓR, nie
+      // konkretną wartość. Zdublowany literał kazałby poprawiać trzy testy
+      // o niczym przy każdym pomiarze.
+      final expectedRadius = 200000 / (2 * math.pi) * planner.circleFactor;
       for (final a in result.single.anchors) {
         expect(haversine(const LatLng(49.5, 20.0), a),
             closeTo(expectedRadius, expectedRadius * 0.02));
@@ -181,7 +189,7 @@ void main() {
 
     test('snapuje do korytarzy i podaje ich nazwy', () async {
       final center = const LatLng(49.5, 20.0);
-      final radius = 120000 / (2 * math.pi) * 0.65;
+      final radius = 120000 / (2 * math.pi) * k;
       final corridors = InMemoryCorridorSource([
         for (var i = 0; i < 8; i++)
           Corridor(
@@ -205,7 +213,7 @@ void main() {
       // punktów okręgu przy tym dystansie, więc bez odsiewu wszystkie
       // kotwice zjeżdżają się w jeden, najkrętszy korytarz.
       const center = LatLng(49.5, 20.0);
-      final radius = 120000 / (2 * math.pi) * 0.65;
+      final radius = 120000 / (2 * math.pi) * k;
       final corridors = InMemoryCorridorSource([
         for (var i = 0; i < 8; i++)
           Corridor(
@@ -440,7 +448,7 @@ void main() {
 }
 
 /// Silnik jadący do celu i wracający tą samą drogą — pętla z ~50% powtórek.
-class _TamIZPowrotem implements RoutingProvider {
+class _TamIZPowrotem with DefaultRouteAlternatives implements RoutingProvider {
   @override
   bool get isOffline => true;
 
@@ -449,7 +457,7 @@ class _TamIZPowrotem implements RoutingProvider {
 
   @override
   Future<Route> route(List<Waypoint> points, RouteProfile profile,
-      {ProfileTuning tuning = ProfileTuning.neutral}) async {
+      {ProfileTuning tuning = ProfileTuning.neutral, List<BlockedArea> blockedAreas = const []}) async {
     final a = points.first.position, b = points[points.length ~/ 2].position;
     final tam = <LatLng>[
       for (var s = 0; s <= 40; s++)

@@ -90,4 +90,40 @@ abstract final class SolarClock {
 
   static double _rad(double deg) => deg * math.pi / 180;
   static double _deg(double rad) => rad * 180 / math.pi;
+
+  /// Przybliżony zachód słońca w czasie lokalnym [day] (dzień kalendarzowy).
+  ///
+  /// Szuka minuty, w której wysokość Słońca przechodzi przez próg nocny.
+  /// Dokładność ~2 min — wystarczy na ostrzeżenie „dojedziesz po ciemku".
+  static DateTime? sunsetLocal(LatLng at, DateTime day) {
+    final base = DateTime(day.year, day.month, day.day);
+    DateTime? lastDay;
+    for (var m = 12 * 60; m < 24 * 60; m += 5) {
+      final t = base.add(Duration(minutes: m));
+      if (isDaylight(at, t)) {
+        lastDay = t;
+      } else if (lastDay != null) {
+        return t;
+      }
+    }
+    return null;
+  }
+
+  /// Czy ETA (sekundy od teraz) wypada po zmroku w [at].
+  static bool arrivesAfterDark(LatLng at, DateTime now, int remainingS) {
+    final eta = now.add(Duration(seconds: remainingS));
+    return !isDaylight(at, eta);
+  }
+
+  /// Krótkie ostrzeżenie do UI albo `null`, gdy jest jasno.
+  static String? darknessWarning(LatLng at, DateTime now, int remainingS) {
+    if (!arrivesAfterDark(at, now, remainingS)) return null;
+    final sunset = sunsetLocal(at, now);
+    if (sunset == null) {
+      return 'Przyjazd po zmroku — włącz światła.';
+    }
+    final hh = sunset.hour.toString().padLeft(2, '0');
+    final mm = sunset.minute.toString().padLeft(2, '0');
+    return 'Zmrok ok. $hh:$mm — dojedziesz po ciemku.';
+  }
 }

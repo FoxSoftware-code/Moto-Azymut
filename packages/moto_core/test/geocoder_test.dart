@@ -57,6 +57,23 @@ void main() {
     expect(places[1].detail, 'Kielce, świętokrzyskie, Polska');
   });
 
+  test('adres z geokodera instancji jest gotową etykietą', () async {
+    // `geocode_index.py --addresses` zapisuje pelna nazwe („Ulica 12"),
+    // bo to po niej liczy sie ranking po stronie serwera. Klient dostaje
+    // ja w `name` i nie sklada niczego sam.
+    transport.body = '''
+{"type":"FeatureCollection","features":[
+ {"type":"Feature","geometry":{"type":"Point","coordinates":[20.6301,50.8701]},
+  "properties":{"name":"Henryka Sienkiewicza 12","street":null,"city":"Kielce",
+                "state":"świętokrzyskie","country":"Polska",
+                "osm_key":"addr:housenumber","osm_value":"12","type":"address"}}
+]}
+''';
+    final places = await geocoder.search('sienkiewicza 12');
+    expect(places.single.label, 'Henryka Sienkiewicza 12');
+    expect(places.single.detail, 'Kielce, świętokrzyskie, Polska');
+  });
+
   test('jawny name:null nie psuje etykiety ulicy', () async {
     // Geokoder instancji (scripts/geocode_server.py) wysyla `name: null`
     // wprost, a nie pomija klucz - dla drogi etykieta ma i tak wyjsc
