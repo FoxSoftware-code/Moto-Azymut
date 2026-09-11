@@ -94,7 +94,7 @@ class TrackRecorder {
     if (_points.isEmpty) {
       return [for (final p in simplified) TrackPoint(position: p)];
     }
-    var src = 0;
+    final src = 0;
     return [
       for (final p in simplified)
         TrackPoint(

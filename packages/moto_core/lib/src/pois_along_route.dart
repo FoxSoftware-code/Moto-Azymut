@@ -1,5 +1,4 @@
 import 'geo.dart';
-import 'hazards/hazards.dart';
 import 'ai/poi_source.dart';
 
 /// POI w promieniu trasy — np. stacja paliw przed końcem zasięgu baku.

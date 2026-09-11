@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import '../geo.dart';
 
 /// Prostokątna strefa zakazu wokół odcinka trasy.

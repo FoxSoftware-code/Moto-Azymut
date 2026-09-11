@@ -145,7 +145,7 @@ List<SurfaceRun> _runsFromEntries(
     if (end <= from) return;
     out.add(SurfaceRun(
       points: pts.sublist(from, end + 1),
-      band: current!,
+      band: current,
     ));
   }
 
