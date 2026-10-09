@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Generuje ikony aplikacji (iOS, Android, README) z docs/brand/*.svg.
+# Wymaga macOS (SVG renderuje AppKit przez swift) i Pythona z Pillow.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+swift "$ROOT/app/tool/render_svg.swift" "$ROOT/docs/brand/icon.svg" "$TMP/icon.png" 1024
+swift "$ROOT/app/tool/render_svg.swift" "$ROOT/docs/brand/icon-foreground.svg" "$TMP/fg.png" 1024
+cd "$ROOT"
+python3 - "$TMP" <<'PY'
+import os, re, sys
+from PIL import Image, ImageDraw
+tmp = sys.argv[1]
+src = Image.open(f'{tmp}/icon.png').convert('RGB')
+fg = Image.open(f'{tmp}/fg.png').convert('RGBA')
+def save(img, size, path): img.resize((size, size), Image.LANCZOS).save(path, optimize=True)
+ios = 'app/ios/Runner/Assets.xcassets/AppIcon.appiconset'
+for f in os.listdir(ios):
+    m = re.match(r'Icon-App-([\d.]+)x[\d.]+@(\d)x\.png', f)
+    if m: save(src, round(float(m[1]) * int(m[2])), f'{ios}/{f}')
+res = 'app/android/app/src/main/res'
+for dens, k in {'mdpi': 1, 'hdpi': 1.5, 'xhdpi': 2, 'xxhdpi': 3, 'xxxhdpi': 4}.items():
+    save(src, int(48 * k), f'{res}/mipmap-{dens}/ic_launcher.png')
+    save(fg, int(108 * k), f'{res}/mipmap-{dens}/ic_launcher_foreground.png')
+save(src, 512, 'docs/brand/icon-512.png')
+big = src.resize((256, 256), Image.LANCZOS).convert('RGBA')
+mask = Image.new('L', (1024, 1024), 0)
+ImageDraw.Draw(mask).rounded_rectangle((0, 0, 1023, 1023), radius=230, fill=255)
+big.putalpha(mask.resize((256, 256), Image.LANCZOS))
+big.save('docs/brand/icon-rounded-256.png', optimize=True)
+PY
+echo "Ikony wygenerowane."

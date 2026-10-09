@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tlo adaptive icon - ciemny koniec gradientu z docs/brand/icon.svg. -->
+    <color name="ic_launcher_background">#1A1D22</color>
+</resources>
