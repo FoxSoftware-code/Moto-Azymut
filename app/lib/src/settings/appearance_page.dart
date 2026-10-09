@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:moto_router/l10n/app_localizations.dart';
 
 import '../map/map_style.dart';
 import '../ui/ui.dart';
 
-/// Wygląd aplikacji: paleta i jasność.
+/// Wygląd aplikacji: paleta, jasność, język i orientacja ekranu.
 ///
 /// Paleta jest ustawieniem, a nie decyzją zapadłą w kodzie, bo rozstrzyga
 /// się ją patrząc na mapę: te same kolory na próbce i na kaflach
@@ -16,6 +17,10 @@ class AppearancePage extends StatelessWidget {
     required this.themeMode,
     required this.onPalette,
     required this.onThemeMode,
+    this.languageCode,
+    this.onLanguage,
+    this.orientation = ScreenOrientation.auto,
+    this.onOrientation,
   });
 
   final MotoPalette palette;
@@ -23,15 +28,29 @@ class AppearancePage extends StatelessWidget {
   final ValueChanged<MotoPalette> onPalette;
   final ValueChanged<ThemeMode> onThemeMode;
 
+  /// Wymuszony język (`pl`, `en`) albo `null` — za systemem.
+  final String? languageCode;
+
+  /// `null` chowa wybór języka (testy ekranu bez ustawień).
+  final ValueChanged<String?>? onLanguage;
+
+  final ScreenOrientation orientation;
+
+  /// `null` chowa wybór orientacji.
+  final ValueChanged<ScreenOrientation>? onOrientation;
+
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final onLanguage = this.onLanguage;
+    final onOrientation = this.onOrientation;
     return SettingsScaffold(
-      title: 'Wygląd',
-      subtitle: 'Kolory aplikacji i linii trasy. Zmiana działa od razu.',
+      title: l.appearanceTitle,
+      subtitle: l.appearanceSubtitle,
       children: [
         SectionCard(
-          title: 'Paleta',
-          description: 'Dwie, bo na mapie wyglądają inaczej niż na opisie.',
+          title: l.appearancePalette,
+          description: l.appearancePaletteDescription,
           child: Column(
             children: [
               for (final option in MotoPalette.values)
@@ -44,19 +63,60 @@ class AppearancePage extends StatelessWidget {
           ),
         ),
         SectionCard(
-          title: 'Jasność',
-          description: 'Ekran jazdy i tak przełącza się sam wraz z zachodem '
-              'słońca — to ustawienie dotyczy planowania.',
+          title: l.appearanceBrightness,
+          description: l.appearanceBrightnessDescription,
           child: SegmentedButton<ThemeMode>(
-            segments: const [
-              ButtonSegment(value: ThemeMode.system, label: Text('System')),
-              ButtonSegment(value: ThemeMode.light, label: Text('Jasny')),
-              ButtonSegment(value: ThemeMode.dark, label: Text('Ciemny')),
+            segments: [
+              ButtonSegment(
+                  value: ThemeMode.system, label: Text(l.appearanceSystem)),
+              ButtonSegment(
+                  value: ThemeMode.light, label: Text(l.appearanceLight)),
+              ButtonSegment(
+                  value: ThemeMode.dark, label: Text(l.appearanceDark)),
             ],
             selected: {themeMode},
             onSelectionChanged: (s) => onThemeMode(s.first),
           ),
         ),
+        if (onLanguage != null)
+          SectionCard(
+            title: l.appearanceLanguage,
+            description: l.appearanceLanguageDescription,
+            // Pusty napis zamiast `null`, bo SegmentedButton nie przyjmuje
+            // `null` jako wartości segmentu.
+            child: SegmentedButton<String>(
+              segments: [
+                ButtonSegment(value: '', label: Text(l.appearanceSystem)),
+                // Nazwy języków w nich samych: kto nie rozumie bieżącego
+                // języka, ma znaleźć swój.
+                const ButtonSegment(value: 'pl', label: Text('Polski')),
+                const ButtonSegment(value: 'en', label: Text('English')),
+              ],
+              selected: {languageCode ?? ''},
+              onSelectionChanged: (s) =>
+                  onLanguage(s.first.isEmpty ? null : s.first),
+            ),
+          ),
+        if (onOrientation != null)
+          SectionCard(
+            title: l.appearanceOrientation,
+            description: l.appearanceOrientationDescription,
+            child: SegmentedButton<ScreenOrientation>(
+              segments: [
+                ButtonSegment(
+                    value: ScreenOrientation.auto,
+                    label: Text(l.appearanceOrientationAuto)),
+                ButtonSegment(
+                    value: ScreenOrientation.landscape,
+                    label: Text(l.appearanceOrientationLandscape)),
+                ButtonSegment(
+                    value: ScreenOrientation.portrait,
+                    label: Text(l.appearanceOrientationPortrait)),
+              ],
+              selected: {orientation},
+              onSelectionChanged: (s) => onOrientation(s.first),
+            ),
+          ),
       ],
     );
   }
@@ -78,8 +138,19 @@ class _PaletteTile extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
 
+  String _label(AppLocalizations l) => switch (palette) {
+        MotoPalette.ziemia => l.paletteEarth,
+        MotoPalette.azymut => l.paletteAzimuth,
+      };
+
+  String _description(AppLocalizations l) => switch (palette) {
+        MotoPalette.ziemia => l.paletteEarthDescription,
+        MotoPalette.azymut => l.paletteAzimuthDescription,
+      };
+
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     final brightness = Theme.of(context).brightness;
     final scheme = palette.scheme(brightness);
     final tokens = palette.tokens(brightness);
@@ -113,10 +184,10 @@ class _PaletteTile extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(palette.label,
+                    Text(_label(l),
                         style: Theme.of(context).textTheme.titleSmall),
                     Text(
-                      palette.description,
+                      _description(l),
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                             color: outline.onSurfaceVariant,
                           ),

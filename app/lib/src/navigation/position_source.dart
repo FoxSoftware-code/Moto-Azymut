@@ -84,20 +84,31 @@ class LocationManagerPositionSource implements PositionSource {
     return granted ?? false;
   }
 
-  @override
-  Stream<DevicePosition> positions() =>
+  /// **Jeden** strumień na cały proces, wspólny dla wszystkich słuchaczy.
+  ///
+  /// Po stronie natywnej jest jeden odbiorca kanału. Każde wołanie
+  /// `receiveBroadcastStream()` to nowe „listen” do platformy, które
+  /// podmienia odbiorcę, a jego „cancel” wyłącza GPS wszystkim. Złapane na
+  /// symulatorze iOS: grupa przestawała dostawać pozycję w chwili wejścia
+  /// w nawigację i nie odzyskiwała jej po wyjściu — kolega w grupie znikał
+  /// reszcie, gdy tylko ruszył z nawigacją. Wspólny strumień broadcast
+  /// startuje platformę przy pierwszym słuchaczu i zatrzymuje przy ostatnim.
+  static final Stream<DevicePosition> _shared =
       _events.receiveBroadcastStream().map((event) {
-        final map = (event as Map).cast<String, Object?>();
-        return DevicePosition(
-          position: LatLng(
-            (map['lat']! as num).toDouble(),
-            (map['lon']! as num).toDouble(),
-          ),
-          accuracyM: (map['accuracy'] as num?)?.toDouble(),
-          speedMps: (map['speed'] as num?)?.toDouble(),
-          headingDeg: (map['bearing'] as num?)?.toDouble(),
-        );
-      });
+    final map = (event as Map).cast<String, Object?>();
+    return DevicePosition(
+      position: LatLng(
+        (map['lat']! as num).toDouble(),
+        (map['lon']! as num).toDouble(),
+      ),
+      accuracyM: (map['accuracy'] as num?)?.toDouble(),
+      speedMps: (map['speed'] as num?)?.toDouble(),
+      headingDeg: (map['bearing'] as num?)?.toDouble(),
+    );
+  });
+
+  @override
+  Stream<DevicePosition> positions() => _shared;
 }
 
 /// Źródło sterowane z kodu — testy i podgląd trasy „na sucho”.

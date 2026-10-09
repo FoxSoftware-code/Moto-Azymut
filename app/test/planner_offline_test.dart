@@ -4,6 +4,7 @@ import 'package:moto_core/moto_core.dart' as core;
 import 'package:moto_router/src/data/instance_config.dart';
 import 'package:moto_router/src/planner/planner_model.dart';
 import 'package:moto_router/src/planner/planner_page.dart';
+import 'l10n_helpers.dart';
 
 /// Silnik oddający trasę z zadanym [core.RouteSource].
 class _Routing with core.DefaultRouteAlternatives implements core.RoutingProvider {
@@ -66,6 +67,9 @@ Future<PlannerModel> _zPolicznonaTrasa(
     ..addWaypoint(const core.LatLng(50.1, 20.1));
 
   await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
     home: PlannerPage(model: model, instance: _instance),
   ));
   await model.calculate();

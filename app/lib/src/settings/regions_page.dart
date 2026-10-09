@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:moto_router/l10n/app_localizations.dart';
 
 import '../data/region_store.dart';
 import '../data/regions_client.dart';
+import '../text/phrases.dart';
 import '../ui/ui.dart';
 
 /// Regiony offline: co instancja ma do pobrania, co już jest na telefonie
@@ -52,9 +54,13 @@ class _RegionsPageState extends State<RegionsPage> {
   Future<void> _download(RegionListing listing) async {
     final ok = await widget.store.download(listing);
     if (!mounted) return;
+    final l = AppLocalizations.of(context);
+    final error = widget.store.error;
     final message = ok
-        ? 'Pobrano ${listing.region.name}. Mapa działa teraz bez zasięgu.'
-        : (widget.store.error ?? 'Nie udało się pobrać regionu.');
+        ? l.regionDownloaded(listing.region.name)
+        : (error == null
+            ? l.regionDownloadFailed
+            : Phrases.of(context).messages.regionError(error));
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
@@ -64,19 +70,18 @@ class _RegionsPageState extends State<RegionsPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Usunąć ${region.region.name}?'),
+        title: Text(AppLocalizations.of(context).regionRemoveTitle(region.region.name)),
         content: Text(
-          'Zwolni się ${formatBytes(region.bytes)}. '
-          'Pobranie na nowo wymaga zasięgu.',
+          AppLocalizations.of(context).regionRemoveBody(formatBytes(region.bytes)),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Zostaw'),
+            child: Text(AppLocalizations.of(context).regionKeep),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Usuń'),
+            child: Text(AppLocalizations.of(context).waypointDelete),
           ),
         ],
       ),
@@ -92,16 +97,14 @@ class _RegionsPageState extends State<RegionsPage> {
   Widget build(BuildContext context) {
     final store = widget.store;
     final progress = store.progress;
+    final l = AppLocalizations.of(context);
     return SettingsScaffold(
-      title: 'Regiony offline',
+      title: l.menuRegions,
       children: [
         _OfflineNote(hasGraph: store.hasOfflineRouting),
         if (widget.available.isEmpty)
-          const SectionCard(
-            child: Text(
-              'Ta instancja nie wystawia regionów do pobrania. '
-              'Mapa działa wtedy tylko z zasięgiem.',
-            ),
+          SectionCard(
+            child: Text(l.regionsNoneAvailable),
           ),
         for (final listing in widget.available)
           _RegionTile(
@@ -142,11 +145,8 @@ class _OfflineNote extends StatelessWidget {
       message: hasGraph
           // Trasa z telefonu jest INNA, nie gorszą wersją tej samej. To zdanie
           // ma to powiedzieć, zanim ktoś odkryje różnicę w Bieszczadach.
-          ? 'Pobrany region liczy trasy bez zasięgu. Silnik na telefonie nie '
-              'zna krętości dróg, więc trasy będą inne niż te z instancji — '
-              'szczegóły w „Routing bez zasięgu”.'
-          : 'Pobrany region daje mapę bez zasięgu. Żeby liczyć trasy, dobierz '
-              'do niego plik routingu — sama mapa to tło, nie trasy.',
+          ? AppLocalizations.of(context).regionsNoteGraph(AppLocalizations.of(context).menuOfflineRouting)
+          : AppLocalizations.of(context).regionsNoteMapOnly,
     );
   }
 }
@@ -215,7 +215,7 @@ class _RegionTile extends StatelessWidget {
             ),
             if (region.dataBuilt != null)
               Text(
-                'Dane z ${region.dataBuilt}',
+                AppLocalizations.of(context).regionDataFrom('${region.dataBuilt}'),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             _RozbicieRozmiarow(listing: listing, installed: installed),
@@ -234,8 +234,8 @@ class _RegionTile extends StatelessWidget {
               ),
               const SizedBox(height: MotoSpace.xs),
               Text(
-                '${formatBytes(progress!.received)} z '
-                '${formatBytes(progress!.total ?? listing.totalBytes)}',
+                AppLocalizations.of(context).regionProgress(formatBytes(progress!.received),
+                    formatBytes(progress!.total ?? listing.totalBytes)),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
@@ -252,26 +252,26 @@ class _RegionTile extends StatelessWidget {
                       contentPadding: EdgeInsets.zero,
                       value: active,
                       onChanged: onUse,
-                      title: const Text('Mapa z tego regionu'),
+                      title: Text(AppLocalizations.of(context).regionUseMap),
                     ),
                   ),
                   IconButton(
                     onPressed: onRemove,
                     icon: const Icon(Icons.delete_outline),
-                    tooltip: 'Usuń pobrane dane',
+                    tooltip: AppLocalizations.of(context).regionRemoveData,
                   ),
                 ],
                 if (downloading)
                   TextButton.icon(
                     onPressed: onCancel,
                     icon: const Icon(Icons.stop),
-                    label: const Text('Przerwij'),
+                    label: Text(AppLocalizations.of(context).regionCancel),
                   )
                 else if (installed == null)
                   FilledButton.icon(
                     onPressed: busyElsewhere ? null : onDownload,
                     icon: const Icon(Icons.download),
-                    label: const Text('Pobierz'),
+                    label: Text(AppLocalizations.of(context).regionDownload),
                   ),
               ],
             ),
@@ -301,20 +301,21 @@ class _RozbicieRozmiarow extends StatelessWidget {
   final RegionListing listing;
   final InstalledRegion? installed;
 
-  static const _etykiety = <String, String>{
-    RegionKind.tiles: 'mapa',
-    RegionKind.curvy: 'krętość',
-    RegionKind.graph: 'routing',
-    RegionKind.corridors: 'korytarze',
-    RegionKind.elevation: 'wysokości',
-  };
+  static Map<String, String> _etykiety(AppLocalizations l) => {
+        RegionKind.tiles: l.regionKindTiles,
+        RegionKind.curvy: l.regionKindCurvy,
+        RegionKind.graph: l.regionKindGraph,
+        RegionKind.corridors: l.regionKindCorridors,
+        RegionKind.elevation: l.regionKindElevation,
+      };
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final czesci = <Widget>[];
+    final etykiety = _etykiety(AppLocalizations.of(context));
 
-    for (final kind in _etykiety.keys) {
+    for (final kind in etykiety.keys) {
       final file = listing.fileOf(kind);
       if (file == null) continue;
       final mam = installed?.has(kind) ?? false;
@@ -330,7 +331,7 @@ class _RozbicieRozmiarow extends StatelessWidget {
             ),
             const SizedBox(width: 3),
             Text(
-              '${_etykiety[kind]} ${formatBytes(file.sizeBytes)}',
+              '${etykiety[kind]} ${formatBytes(file.sizeBytes)}',
               style: theme.textTheme.bodySmall,
             ),
           ],

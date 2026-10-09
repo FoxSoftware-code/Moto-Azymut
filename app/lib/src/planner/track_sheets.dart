@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:moto_router/l10n/app_localizations.dart';
 import 'package:moto_core/moto_core.dart' as core;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -27,16 +28,16 @@ Future<void> showTrackSavedDialog(
   final action = await showDialog<_TrackSavedAction>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text('Zapisano przejazd'),
+      title: Text(AppLocalizations.of(context).trackSaved),
       content: Text('$km km, $time'),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(_TrackSavedAction.delete),
-          child: const Text('Usuń'),
+          child: Text(AppLocalizations.of(context).waypointDelete),
         ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(_TrackSavedAction.export),
-          child: const Text('Eksport GPX'),
+          child: Text(AppLocalizations.of(context).trackExportGpx),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(_TrackSavedAction.ok),
@@ -51,7 +52,7 @@ Future<void> showTrackSavedDialog(
       await store.delete(track.id);
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Nagranie usunięte.')),
+          SnackBar(content: Text(AppLocalizations.of(context).trackDeleted)),
         );
       }
     case _TrackSavedAction.export:
@@ -136,22 +137,22 @@ class _TrackListBodyState extends State<_TrackListBody> {
     final name = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Zmień nazwę'),
+        title: Text(AppLocalizations.of(context).trackRename),
         content: TextField(
           controller: controller,
           autofocus: true,
-          decoration: const InputDecoration(labelText: 'Nazwa'),
+          decoration: InputDecoration(labelText: AppLocalizations.of(context).nameLabel),
           onSubmitted: (v) => Navigator.of(context).pop(v.trim()),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Anuluj'),
+            child: Text(AppLocalizations.of(context).actionCancel),
           ),
           FilledButton(
             onPressed: () =>
                 Navigator.of(context).pop(controller.text.trim()),
-            child: const Text('Zapisz'),
+            child: Text(AppLocalizations.of(context).actionSave),
           ),
         ],
       ),
@@ -166,16 +167,16 @@ class _TrackListBodyState extends State<_TrackListBody> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Usunąć nagranie?'),
+        title: Text(AppLocalizations.of(context).trackDeleteTitle),
         content: Text(meta.name),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Anuluj'),
+            child: Text(AppLocalizations.of(context).actionCancel),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Usuń'),
+            child: Text(AppLocalizations.of(context).waypointDelete),
           ),
         ],
       ),
@@ -209,7 +210,7 @@ class _TrackListBodyState extends State<_TrackListBody> {
       if (!mounted) return;
       if (!ok) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Brak dostępu do lokalizacji.')),
+          SnackBar(content: Text(AppLocalizations.of(context).navNoLocationAccess)),
         );
       }
       setState(() {});
@@ -219,24 +220,25 @@ class _TrackListBodyState extends State<_TrackListBody> {
   @override
   Widget build(BuildContext context) {
     final rec = widget.recording;
+    final l = AppLocalizations.of(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SheetTitle('Nagrane przejazdy'),
+        SheetTitle(l.menuTracks),
         if (rec != null)
           ListTile(
             leading: Icon(
               rec.isActive ? Icons.stop_circle_outlined : Icons.fiber_manual_record,
               color: rec.isActive ? Theme.of(context).colorScheme.error : null,
             ),
-            title: Text(rec.isActive ? 'Zatrzymaj nagrywanie' : 'Nagrywaj przejazd'),
+            title: Text(rec.isActive ? l.navStopRecording : l.navRecord),
             subtitle: rec.isActive
                 ? Text(
-                    '${(rec.liveDistanceM / 1000).toStringAsFixed(1)} km · '
-                    '${rec.pointCount} pkt',
+                    l.trackLive((rec.liveDistanceM / 1000).toStringAsFixed(1),
+                        rec.pointCount),
                   )
-                : const Text('Tylko na telefonie — nic nie leci na serwer'),
+                : Text(l.trackLocalOnly),
             onTap: _toggleRecording,
           ),
         if (_loading)
@@ -245,9 +247,9 @@ class _TrackListBodyState extends State<_TrackListBody> {
             child: Center(child: CircularProgressIndicator()),
           )
         else if (_tracks.isEmpty)
-          const Padding(
-            padding: EdgeInsets.all(MotoSpace.lg),
-            child: Text('Brak nagrań. Włącz nagrywanie przed wyjazdem.'),
+          Padding(
+            padding: const EdgeInsets.all(MotoSpace.lg),
+            child: Text(l.trackNone),
           )
         else
           ConstrainedBox(
@@ -277,10 +279,12 @@ class _TrackListBodyState extends State<_TrackListBody> {
                           await _delete(meta);
                       }
                     },
-                    itemBuilder: (context) => const [
-                      PopupMenuItem(value: 'rename', child: Text('Zmień nazwę')),
-                      PopupMenuItem(value: 'export', child: Text('Eksport GPX')),
-                      PopupMenuItem(value: 'delete', child: Text('Usuń')),
+                    itemBuilder: (context) => [
+                      PopupMenuItem(value: 'rename', child: Text(l.trackRename)),
+                      PopupMenuItem(
+                          value: 'export', child: Text(l.trackExportGpx)),
+                      PopupMenuItem(
+                          value: 'delete', child: Text(l.waypointDelete)),
                     ],
                   ),
                 );

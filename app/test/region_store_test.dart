@@ -181,7 +181,7 @@ void main() {
     final ok = await store.download(_listing(tilesBytes: 1000));
 
     expect(ok, isFalse);
-    expect(store.error, contains('rozmiar'));
+    expect(const PlMessagePhrases().regionError(store.error!), contains('rozmiar'));
     expect(store.installed, isEmpty);
   });
 
@@ -191,7 +191,7 @@ void main() {
     final ok = await store.download(_listing());
 
     expect(ok, isFalse);
-    expect(store.error, contains('404'));
+    expect(const PlMessagePhrases().regionError(store.error!), contains('404'));
     expect(store.installed, isEmpty);
   });
 
@@ -232,7 +232,7 @@ void main() {
 
     expect(result.covered, isFalse);
     // Zdanie składa aplikacja; rdzeń oddaje fakt i listę regionów.
-    expect(PlStatusPhrases.coverage(result), contains('Pobierz'));
+    expect(const PlStatusPhrases().coverage(result), contains('Pobierz'));
   });
 
   group('rodzaje plikow regionu', _rodzajePlikow);
@@ -330,7 +330,7 @@ void _rodzajePlikow() {
   });
 
   test('każdy rodzaj ląduje pod własnym rozszerzeniem', () async {
-    expect(await store.download(_fullListing()), isTrue, reason: store.error);
+    expect(await store.download(_fullListing()), isTrue, reason: '${store.error?.kind} ${store.error?.detail}');
 
     final installed = store['swietokrzyskie']!;
     expect(installed.tilesPath, endsWith('/tiles.pmtiles'));
@@ -349,7 +349,7 @@ void _rodzajePlikow() {
       kinds: {RegionKind.tiles},
     );
 
-    expect(ok, isTrue, reason: store.error);
+    expect(ok, isTrue, reason: '${store.error?.kind} ${store.error?.detail}');
     expect(downloader.calls, 1, reason: 'graf i korytarze miały nie ruszyć');
     final installed = store['swietokrzyskie']!;
     expect(installed.tilesPath, isNotNull);
@@ -364,7 +364,7 @@ void _rodzajePlikow() {
     await store.download(_fullListing(), kinds: {RegionKind.tiles});
     final ok = await store.download(_fullListing(), kinds: {RegionKind.graph});
 
-    expect(ok, isTrue, reason: store.error);
+    expect(ok, isTrue, reason: '${store.error?.kind} ${store.error?.detail}');
     final installed = store['swietokrzyskie']!;
     expect(installed.tilesPath, isNotNull, reason: 'mapa miała zostać');
     expect(installed.graphPath, isNotNull);
@@ -400,7 +400,7 @@ void _rodzajePlikow() {
     final ok = await store.download(_fullListing(), kinds: {RegionKind.graph});
 
     expect(ok, isFalse);
-    expect(store.error, contains('tar'));
+    expect(const PlMessagePhrases().regionError(store.error!), contains('tar'));
     expect(store.hasOfflineRouting, isFalse);
   });
 
@@ -411,7 +411,7 @@ void _rodzajePlikow() {
         await store.download(_fullListing(), kinds: {RegionKind.corridors});
 
     expect(ok, isFalse);
-    expect(store.error, contains('SQLite'));
+    expect(const PlMessagePhrases().regionError(store.error!), contains('SQLite'));
   });
 
   test('raster wysokości zapisuje się pod własnym rozszerzeniem', () async {
@@ -419,7 +419,7 @@ void _rodzajePlikow() {
 
     final ok = await store.download(_elevationListing());
 
-    expect(ok, isTrue, reason: store.error);
+    expect(ok, isTrue, reason: '${store.error?.kind} ${store.error?.detail}');
     expect(store['swietokrzyskie']!.paths[RegionKind.elevation],
         endsWith('/elevation.bin'));
   });
@@ -432,14 +432,14 @@ void _rodzajePlikow() {
     final ok = await store.download(_elevationListing());
 
     expect(ok, isFalse);
-    expect(store.error, contains('raster wysokości'));
+    expect(const PlMessagePhrases().regionError(store.error!), contains('raster wysokości'));
   });
 
   test('pusty wybór rodzajów mówi, że nie ma czego pobrać', () async {
     final ok = await store.download(_fullListing(), kinds: {'nie_ma_takiego'});
 
     expect(ok, isFalse);
-    expect(store.error, contains('Nie ma czego pobrać'));
+    expect(const PlMessagePhrases().regionError(store.error!), contains('Nie ma czego pobrać'));
     expect(downloader.calls, 0);
   });
 

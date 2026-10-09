@@ -77,14 +77,14 @@ class TrackStore {
 
   void invalidateGrid() => _visitedGrid = null;
 
-  /// Zapisuje nagranie. Zwraca komunikat, gdy przekroczono limit.
-  Future<String?> save(RecordedTrack track) async {
+  /// Zapisuje nagranie. Zwraca ostrzeżenie, gdy przekroczono limit.
+  Future<TrackStoreWarning?> save(RecordedTrack track) async {
     await _ensureLoaded();
     final next = [..._index]..removeWhere((t) => t.id == track.id);
     next.insert(0, RecordedTrackMeta.fromTrack(track));
     _index = next;
     if (_index.length > maxTracks) {
-      return 'Masz już $maxTracks nagrań — usuń starsze, żeby dodać kolejne.';
+      return TrackStoreWarning.tooMany;
     }
     await _persistIndex();
     await File('${_dir.path}/${track.id}.json').writeAsString(
@@ -93,7 +93,7 @@ class TrackStore {
     final size = await _totalBytes();
     invalidateGrid();
     if (size > maxBytes) {
-      return 'Nagrania zajmują ponad 50 MB — rozważ usunięcie starych śladów.';
+      return TrackStoreWarning.tooLarge;
     }
     return null;
   }
@@ -216,3 +216,6 @@ String newTrackId() {
   final ms = DateTime.now().millisecondsSinceEpoch;
   return 'trk_${ms.toRadixString(36)}';
 }
+
+/// Przekroczony limit nagrań: liczby ([TrackStore.maxTracks]) albo miejsca.
+enum TrackStoreWarning { tooMany, tooLarge }

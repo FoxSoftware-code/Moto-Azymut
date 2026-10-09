@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:moto_router/l10n/app_localizations.dart';
 import 'package:moto_core/moto_core.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -17,7 +18,7 @@ import 'src/data/http_transport_impl.dart';
 import 'src/data/incoming_links.dart';
 import 'src/data/instance_compatibility.dart';
 import 'src/data/instance_config.dart';
-import 'src/text/pl_phrases.dart';
+import 'src/text/phrases.dart';
 import 'src/data/profile_assets.dart';
 import 'src/data/region_store.dart';
 import 'src/data/regions_client.dart';
@@ -133,8 +134,9 @@ class _MotoRouterAppState extends State<MotoRouterApp>
   late bool _restoring = widget.settings.instanceUrl != null;
 
   /// Powód, dla którego mimo zapamiętanego adresu stoimy na ekranie
-  /// instancji. `null`, gdy nikt nie próbował albo się udało.
-  String? _restoreError;
+  /// instancji. `null`, gdy nikt nie próbował albo się udało. Sam wyjątek,
+  /// a nie zdanie — zdanie zależy od języka, który można jeszcze zmienić.
+  Object? _restoreError;
 
   /// Czy pracujemy na **zapamiętanym** opisie instancji.
   ///
@@ -184,6 +186,9 @@ class _MotoRouterAppState extends State<MotoRouterApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // Wymuszona orientacja (np. poziom na nawigacji motocyklowej) musi
+    // obowiązywać od pierwszej klatki, a nie dopiero po wejściu w „Wygląd”.
+    unawaited(_orientation.apply());
     unawaited(_openRegionStore());
     unawaited(_openRouteLibrary());
     unawaited(_openTrackStore());
@@ -229,6 +234,36 @@ class _MotoRouterAppState extends State<MotoRouterApp>
   /// użytkownik i tak właśnie patrzy na ekran, a radio już nie śpi. Dlatego
   /// nie ma tu żadnego odpytywania w pętli — w trasie kosztowałoby baterię
   /// za informację, po którą nikt w tej chwili nie sięga.
+  /// Język aplikacji: wymuszony w ustawieniach albo pierwszy obsługiwany
+  /// z listy języków systemu.
+  Locale get _locale => switch (widget.settings.languageCode) {
+        final code? => Locale(code),
+        null => resolveLocale(
+            WidgetsBinding.instance.platformDispatcher.locales),
+      };
+
+  Phrases get _phrases => phrasesFor(_locale);
+
+  /// Zdania dla modeli, które nie znają `BuildContext`. Wołane po każdej
+  /// zmianie języka i przy każdym nowym modelu.
+  void _applyPhrases() {
+    final phrases = _phrases;
+    _planner?.phrases = phrases;
+    final group = _group;
+    if (group != null) {
+      group.phrases = phrases;
+      if (group.speaker case final TtsSpeaker tts) {
+        tts.language = phrases.speechLocale;
+      }
+    }
+  }
+
+  @override
+  void didChangeLocales(List<Locale>? locales) {
+    if (widget.settings.languageCode != null) return;
+    setState(_applyPhrases);
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && _offline) {
@@ -354,7 +389,7 @@ class _MotoRouterAppState extends State<MotoRouterApp>
       // wygląda to dokładnie jak pierwsze uruchomienie.
       setState(() {
         _restoring = false;
-        _restoreError = 'Nie udało się połączyć z zapamiętaną instancją: $e';
+        _restoreError = e;
       });
     }
   }
@@ -421,7 +456,7 @@ class _MotoRouterAppState extends State<MotoRouterApp>
           curviness: widget.settings.curviness,
           detourTolerance: widget.settings.detourTolerance,
         ),
-      );
+      )..phrases = _phrases;
       _loadingProfiles = false;
       _hazardList = const [];
     });
@@ -630,6 +665,9 @@ class _MotoRouterAppState extends State<MotoRouterApp>
   MotoPalette get _palette =>
       MotoPalette.byName(widget.settings.paletteName);
 
+  ScreenOrientation get _orientation =>
+      ScreenOrientation.byName(widget.settings.orientationName);
+
   ThemeMode get _themeMode => switch (widget.settings.themeModeName) {
         'light' => ThemeMode.light,
         'dark' => ThemeMode.dark,
@@ -666,7 +704,7 @@ class _MotoRouterAppState extends State<MotoRouterApp>
     // Wygasłe zaproszenie kończy się zdaniem, a nie milczeniem: inaczej
     // dotknięcie linku sprzed tygodnia wygląda jak zepsuta aplikacja.
     if (invite.expiredAt(DateTime.now().toUtc())) {
-      _showSnack('To zaproszenie już wygasło — poproś o nowe.');
+      _showSnack(_phrases.messages.inviteExpired);
       return;
     }
     await _leaveGroup();
@@ -681,7 +719,8 @@ class _MotoRouterAppState extends State<MotoRouterApp>
       invite: invite,
       riderId: riderId,
       label: widget.settings.riderLabel,
-      speaker: TtsSpeaker(),
+      speaker: TtsSpeaker(language: _phrases.speechLocale),
+      phrases: _phrases,
       spoken: widget.settings.groupSpoken,
       departures: transport.departures,
       status: transport.status,
@@ -797,6 +836,13 @@ class _MotoRouterAppState extends State<MotoRouterApp>
         builder: (context, setSheetState) => AppearancePage(
           palette: _palette,
           themeMode: _themeMode,
+          languageCode: widget.settings.languageCode,
+          onLanguage: (code) async {
+            await widget.settings.setLanguageCode(code);
+            _applyPhrases();
+            setSheetState(() {});
+            if (mounted) setState(() {});
+          },
           onPalette: (p) async {
             await widget.settings.setPaletteName(p.name);
             setSheetState(() {});
@@ -806,6 +852,12 @@ class _MotoRouterAppState extends State<MotoRouterApp>
             await widget.settings.setThemeModeName(m.name);
             setSheetState(() {});
             if (mounted) setState(() {});
+          },
+          orientation: _orientation,
+          onOrientation: (o) async {
+            await widget.settings.setOrientationName(o.name);
+            await o.apply();
+            setSheetState(() {});
           },
         ),
       ),
@@ -828,12 +880,11 @@ class _MotoRouterAppState extends State<MotoRouterApp>
 
   /// Powód, dla którego planowanie zdaniem jest niedostępne mimo połączenia
   /// z instancją — dziś głównie rozjazd wersji API.
-  String? _aiBlockReason(InstanceConfig config) => switch (
-        InstanceCompatibility(config).status) {
-    ApiCompatibility.serverTooOld => PlStatusPhrases.instanceOlderThanApp,
-    ApiCompatibility.appTooOld => PlStatusPhrases.appOlderThanInstance,
-    ApiCompatibility.compatible => null,
-  };
+  ApiCompatibility? _aiBlockReason(InstanceConfig config) =>
+      switch (InstanceCompatibility(config).status) {
+        ApiCompatibility.compatible => null,
+        final other => other,
+      };
 
   PoiSource? _poiSource(InstanceConfig config) {
     if (!config.can('poi')) return null;
@@ -870,6 +921,9 @@ class _MotoRouterAppState extends State<MotoRouterApp>
         apiKey: widget.settings.aiKey,
         knownProfiles: [for (final p in profiles) p.id],
         knownCategories: _poiCategories,
+        // Język z chwili zbudowania planera. Zmiana języka w ustawieniach
+        // wchodzi do opisów od następnego przeładowania instancji.
+        language: _phrases.modelLanguage,
       ),
       poi: _poiSource(config)!,
       routing: _routing(config),
@@ -929,7 +983,7 @@ class _MotoRouterAppState extends State<MotoRouterApp>
           curviness: widget.settings.curviness,
           detourTolerance: widget.settings.detourTolerance,
         ),
-      );
+      )..phrases = _phrases;
       for (final w in waypoints) {
         _planner!.addWaypoint(w.position, name: w.name);
       }
@@ -1099,6 +1153,9 @@ class _MotoRouterAppState extends State<MotoRouterApp>
       navigatorKey: _navigator,
       title: 'moto-router',
       debugShowCheckedModeBanner: false,
+      locale: _locale,
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
       theme: motoTheme(_palette, Brightness.light),
       darkTheme: motoTheme(_palette, Brightness.dark),
       themeMode: _themeMode,
@@ -1112,9 +1169,15 @@ class _MotoRouterAppState extends State<MotoRouterApp>
                   children: [
                     const CircularProgressIndicator(),
                     const SizedBox(height: MotoSpace.md),
-                    Text(
-                      _restoring ? 'Łączę z instancją…' : 'Wczytuję profile…',
-                      style: Theme.of(context).textTheme.bodySmall,
+                    // Builder, bo `context` tego stanu stoi nad MaterialApp
+                    // i nie widzi ani motywu, ani tekstów.
+                    Builder(
+                      builder: (context) => Text(
+                        _restoring
+                            ? AppLocalizations.of(context).appConnecting
+                            : AppLocalizations.of(context).appLoadingProfiles,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
                     ),
                   ],
                 ),
@@ -1124,7 +1187,10 @@ class _MotoRouterAppState extends State<MotoRouterApp>
               ? InstancePage(
                   transport: _transport,
                   initialUrl: widget.settings.instanceUrl,
-                  note: _restoreError,
+                  note: switch (_restoreError) {
+                    final e? => _phrases.messages.restoreFailed(e),
+                    null => null,
+                  },
                   onConnected: _useInstance,
                   onUseCached: _useCachedInstance,
                 )

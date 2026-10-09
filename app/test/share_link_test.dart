@@ -9,6 +9,7 @@ import 'package:moto_router/src/navigation/position_source.dart';
 import 'package:moto_router/src/planner/planner_model.dart';
 import 'package:moto_router/src/planner/planner_page.dart';
 import 'package:moto_router/src/planner/route_export.dart';
+import 'l10n_helpers.dart';
 
 class _StubRouting with core.DefaultRouteAlternatives implements core.RoutingProvider {
   @override
@@ -77,6 +78,9 @@ Future<GlobalKey<State<PlannerPage>>> _pump(
 }) async {
   final key = GlobalKey<State<PlannerPage>>();
   await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
     home: PlannerPage(
       key: key,
       model: model,

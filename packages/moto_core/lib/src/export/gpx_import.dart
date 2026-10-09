@@ -25,6 +25,21 @@ class GpxWaypoint {
   final String? name;
 }
 
+/// Co jest nie tak z plikiem GPX. Rdzeń nie składa zdań — robi to UI.
+enum GpxProblem { empty, notGpx, noPoints, tooFewPoints }
+
+/// Plik GPX nie nadaje się do wczytania. Nadal [FormatException], żeby
+/// kod łapiący ogólny błąd formatu działał bez zmian; [message] jest
+/// techniczne, do logu.
+class GpxImportException extends FormatException {
+  const GpxImportException(this.problem) : super('GPX: ');
+
+  final GpxProblem problem;
+
+  @override
+  String get message => 'GPX: ${problem.name}';
+}
+
 /// Import GPX 1.x bez zewnętrznego parsera XML.
 ///
 /// Obsługuje `<wpt>` i `<trkpt>`. Inne elementy są ignorowane — wystarczy
@@ -35,10 +50,10 @@ class GpxImporter {
   GpxDocument parse(String xml) {
     final trimmed = xml.trim();
     if (trimmed.isEmpty) {
-      throw const FormatException('Plik GPX jest pusty.');
+      throw const GpxImportException(GpxProblem.empty);
     }
     if (!trimmed.contains('<gpx')) {
-      throw const FormatException('To nie wygląda na plik GPX.');
+      throw const GpxImportException(GpxProblem.notGpx);
     }
 
     final name = _firstTag(trimmed, 'name');
@@ -46,9 +61,7 @@ class GpxImporter {
     final track = _collectTrackPoints(trimmed);
 
     if (wpts.length < 2 && track.length < 2) {
-      throw const FormatException(
-        'W pliku nie ma ani dwóch punktów, ani śladu trasy.',
-      );
+      throw const GpxImportException(GpxProblem.noPoints);
     }
 
     return GpxDocument(name: name, waypoints: wpts, trackPoints: track);
@@ -79,7 +92,7 @@ class GpxImporter {
       for (final w in doc.waypoints) w.position,
     ];
     if (points.length < 2) {
-      throw const FormatException('Za mało punktów, żeby zbudować trasę.');
+      throw const GpxImportException(GpxProblem.tooFewPoints);
     }
     final distanceM = pathLength(points);
     final durationS =

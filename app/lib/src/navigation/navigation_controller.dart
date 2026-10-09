@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 import 'package:moto_core/moto_core.dart';
 
 import '../text/phrases.dart';
-import '../text/routing_text.dart';
 import '../text/pl_phrases.dart';
 import 'position_source.dart';
 
@@ -54,8 +53,9 @@ class NavigationController extends ChangeNotifier {
 
   /// Zdania w języku użytkownika. Sesja w rdzeniu oddaje [Announcement],
   /// czyli sam powód odezwania się — bez tego kontroler nie miałby czego
-  /// podać syntezatorowi.
-  final Phrases phrases;
+  /// podać syntezatorowi. Zmienne, bo język da się przełączyć w trakcie
+  /// jazdy — ekran podmienia je przy przebudowie.
+  Phrases phrases;
 
   /// Wołane przy zjeździe z trasy albo po pominięciu punktu pośredniego.
   /// Przeliczenie jest decyzją wyżej — kontroler nie zna silnika routingu.
@@ -96,8 +96,10 @@ class NavigationController extends ChangeNotifier {
   bool _rerouting = false;
   bool get rerouting => _rerouting;
 
-  String? _error;
-  String? get error => _error;
+  /// Błąd jako przepis na zdanie, a nie gotowe zdanie: zmiana języka
+  /// w trakcie jazdy ma przełożyć także komunikat, który już wisi.
+  String Function(Phrases)? _error;
+  String? get error => _error?.call(phrases);
 
   static List<Waypoint> _initialRemaining(
     List<Waypoint>? waypoints,
@@ -120,12 +122,12 @@ class NavigationController extends ChangeNotifier {
     try {
       granted = await positions.ensurePermission();
     } on Object catch (e) {
-      _error = 'To urządzenie nie udostępnia pozycji nawigacji ($e).';
+      _error = (p) => p.messages.positionUnavailable(e);
       notifyListeners();
       return false;
     }
     if (!granted) {
-      _error = 'Bez dostępu do lokalizacji nawigacja nie ruszy.';
+      _error = (p) => p.messages.positionDenied;
       notifyListeners();
       return false;
     }
@@ -133,7 +135,7 @@ class NavigationController extends ChangeNotifier {
     _sub = positions.positions().listen(
           _onPosition,
           onError: (Object e) {
-            _error = 'Utracono sygnał lokalizacji.';
+            _error = (p) => p.messages.positionLost;
             notifyListeners();
           },
         );
@@ -191,7 +193,7 @@ class NavigationController extends ChangeNotifier {
         _state = _session.update(from);
       }
     } on RoutingException catch (e) {
-      _error = routingMessage(e.reason);
+      _error = (p) => p.messages.routing(e.reason);
     } finally {
       _rerouting = false;
       notifyListeners();

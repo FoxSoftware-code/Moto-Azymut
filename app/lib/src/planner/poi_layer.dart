@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:moto_router/l10n/app_localizations.dart';
 import 'package:moto_core/moto_core.dart';
 
 import '../ui/ui.dart';
@@ -22,8 +23,10 @@ class PoiLayerController extends ChangeNotifier {
   bool _loading = false;
   bool get loading => _loading;
 
-  String? _error;
-  String? get error => _error;
+  /// Czy ostatnie wczytanie się nie udało. Sam fakt — zdanie, jeśli
+  /// kiedyś będzie potrzebne, składa UI.
+  bool _failed = false;
+  bool get failed => _failed;
 
   LatLng? _center;
   Timer? _debounce;
@@ -58,13 +61,13 @@ class PoiLayerController extends ChangeNotifier {
   Future<void> refresh(LatLng center, {double radiusM = 25000}) async {
     if (enabledCategories.isEmpty) {
       _pois = const [];
-      _error = null;
+      _failed = false;
       notifyListeners();
       return;
     }
     final generation = ++_generation;
     _loading = true;
-    _error = null;
+    _failed = false;
     notifyListeners();
     try {
       final found = await source.near(
@@ -78,7 +81,7 @@ class PoiLayerController extends ChangeNotifier {
     } on Object catch (_) {
       if (generation != _generation) return;
       _pois = const [];
-      _error = 'Nie udało się wczytać miejsc w okolicy.';
+      _failed = true;
     } finally {
       if (generation == _generation) {
         _loading = false;
@@ -91,7 +94,7 @@ class PoiLayerController extends ChangeNotifier {
     _debounce?.cancel();
     _generation++;
     _pois = const [];
-    _error = null;
+    _failed = false;
     _loading = false;
     notifyListeners();
   }
@@ -103,24 +106,26 @@ class PoiLayerController extends ChangeNotifier {
   }
 }
 
-/// Etykiety kategorii POI po polsku — te same nazwy co w pipeline.
-String poiCategoryLabel(String category) => switch (category) {
-      'zamek' => 'Zamek',
-      'ruiny' => 'Ruiny',
-      'pomnik' => 'Pomnik',
-      'widok' => 'Punkt widokowy',
-      'atrakcja' => 'Atrakcja',
-      'muzeum' => 'Muzeum',
-      'sztuka' => 'Sztuka',
-      'szczyt' => 'Szczyt',
-      'wodospad' => 'Wodospad',
-      'paliwo' => 'Stacja paliw',
-      'kawa' => 'Kawiarnia',
-      'jedzenie' => 'Jedzenie',
-      'kemping' => 'Kemping',
-      'nocleg' => 'Nocleg',
+/// Etykiety kategorii POI. Klucze to nazwy z pipeline'u (po polsku, bo tak
+/// stoją w danych instancji); nieznana kategoria zostaje kluczem.
+String poiCategoryLabel(AppLocalizations l, String category) =>
+    switch (category) {
+      'zamek' => l.poiCastle,
+      'ruiny' => l.poiRuins,
+      'pomnik' => l.poiMonument,
+      'widok' => l.poiViewpoint,
+      'atrakcja' => l.poiAttraction,
+      'muzeum' => l.poiMuseum,
+      'sztuka' => l.poiArt,
+      'szczyt' => l.poiPeak,
+      'wodospad' => l.poiWaterfall,
+      'paliwo' => l.poiFuel,
+      'kawa' => l.poiCafe,
+      'jedzenie' => l.poiFood,
+      'kemping' => l.poiCamping,
+      'nocleg' => l.poiLodging,
       _ => category,
-};
+    };
 
 /// Znacznik POI na mapie planera.
 class PoiMarker extends StatelessWidget {

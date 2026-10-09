@@ -164,6 +164,48 @@ void main() {
       }
     });
 
+    test('promień snapowania rośnie z długością pętli, w granicach 3–15 km', () {
+      expect(LoopPlanner.snapRadiusFor(20000, 0.55), 3000);
+      expect(LoopPlanner.snapRadiusFor(1000000, 0.55), 15000);
+      final mid = LoopPlanner.snapRadiusFor(150000, 0.55);
+      expect(mid, closeTo(150000 / (2 * math.pi) * 0.55 / 2, 1));
+    });
+
+    test('kotwica nie ucieka do korytarza dalej niż pół promienia okręgu',
+        () async {
+      // Bardzo kręty korytarz 8 km za okręgiem pętli 100 km: przy dawnym
+      // stałym snapie (15 km) każda kotwica szła właśnie tam i pętla
+      // wychodziła o połowę dłuższa niż zamówiona.
+      const center = LatLng(49.5, 20.0);
+      final radius = 100000 / (2 * math.pi) * k;
+      final corridors = InMemoryCorridorSource([
+        Corridor(
+          id: 1,
+          curvature: 0.2,
+          lengthM: 3000,
+          mid: destination(center, radius + 8000, 0),
+          name: 'za daleko',
+        ),
+      ]);
+      final planner = LoopPlanner(
+          routing: StubRouting(), corridors: corridors, candidateCount: 4);
+      final result = await planner.plan(
+          start: center, distanceM: 100000, profile: _profile(), seed: 5);
+      for (final c in result) {
+        expect(c.corridorNames, isNot(contains('za daleko')));
+      }
+
+      // Ten sam układ ze stałym snapem 15 km — korytarz łapie się od razu.
+      final fixed = LoopPlanner(
+          routing: StubRouting(),
+          corridors: corridors,
+          candidateCount: 4,
+          snapRadiusM: LoopPlanner.defaultSnapRadiusM);
+      final old = await fixed.plan(
+          start: center, distanceM: 100000, profile: _profile(), seed: 5);
+      expect(old.expand((c) => c.corridorNames), contains('za daleko'));
+    });
+
     test('trasa zaczyna się i kończy w punkcie startu', () async {
       final planner = LoopPlanner(routing: StubRouting(), candidateCount: 3, resultCount: 1);
       const start = LatLng(49.5, 20.0);
@@ -209,9 +251,8 @@ void main() {
     });
 
     test('kotwice nie powtarzają tego samego korytarza', () async {
-      // Promień snapowania (15 km) jest większy niż odstęp sąsiednich
-      // punktów okręgu przy tym dystansie, więc bez odsiewu wszystkie
-      // kotwice zjeżdżają się w jeden, najkrętszy korytarz.
+      // Promień snapowania sięga do sąsiednich korytarzy na okręgu, więc
+      // bez odsiewu kilka kotwic zjeżdża się w jeden, najkrętszy.
       const center = LatLng(49.5, 20.0);
       final radius = 120000 / (2 * math.pi) * k;
       final corridors = InMemoryCorridorSource([

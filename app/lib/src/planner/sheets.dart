@@ -3,9 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:moto_core/moto_core.dart' as core;
 
+import 'package:moto_router/l10n/app_localizations.dart';
+
 import 'planner_model.dart';
-import '../text/pl_phrases.dart';
-import '../text/routing_text.dart';
+import '../text/phrases.dart';
 import '../ui/ui.dart';
 
 /// Arkusze planera: charakter trasy, zakazy, lista punktów, pętla.
@@ -44,6 +45,8 @@ Future<void> showProfileSheet(
   VoidCallback? onOpenAi,
 }) {
   return _open<void>(context, (context) {
+    final l = AppLocalizations.of(context);
+    final messages = Phrases.of(context).messages;
     return AnimatedBuilder(
       animation: model,
       builder: (context, _) => SingleChildScrollView(
@@ -51,19 +54,21 @@ Future<void> showProfileSheet(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SheetTitle('Jak kręta ma być trasa?'),
+            SheetTitle(l.profileSheetTitle),
             for (final p in model.profiles)
               _ChoiceTile(
                 selected: p.id == model.profile.id,
-                title: p.label,
-                subtitle: profileWarning(p) ?? p.comment,
+                title: messages.profileLabel(p.id),
+                subtitle: messages.profileWarning(p) ??
+                    messages.profileDescription(p.id) ??
+                    p.comment,
                 warn: p.needsWarning,
                 onTap: () => model.selectProfile(p.id),
               ),
             const SizedBox(height: 8),
             _TuningSlider(
-              label: 'Agresywność krętości',
-              hint: 'niżej — prościej, wyżej — więcej zakrętów',
+              label: l.tuningCurviness,
+              hint: l.tuningCurvinessHint,
               value: model.tuning.curviness,
               onChanged: (v) => model.setTuning(core.ProfileTuning(
                 curviness: v,
@@ -71,8 +76,8 @@ Future<void> showProfileSheet(
               )),
             ),
             _TuningSlider(
-              label: 'Akceptowane nadłożenie',
-              hint: 'ile kilometrów wolno dołożyć dla lepszej drogi',
+              label: l.tuningDetour,
+              hint: l.tuningDetourHint,
               value: model.tuning.detourTolerance,
               onChanged: (v) => model.setTuning(core.ProfileTuning(
                 curviness: model.tuning.curviness,
@@ -84,8 +89,8 @@ Future<void> showProfileSheet(
               if (onFuelRange != null)
                 ListTile(
                   leading: const Icon(Icons.local_gas_station_outlined),
-                  title: const Text('Zasięg baku'),
-                  subtitle: const Text('Ostrzeżenia o stacjach wzdłuż trasy'),
+                  title: Text(l.fuelRangeTitle),
+                  subtitle: Text(l.fuelRangeSubtitle),
                   onTap: () {
                     Navigator.of(context).pop();
                     onFuelRange();
@@ -94,8 +99,8 @@ Future<void> showProfileSheet(
               if (onOpenAi != null)
                 ListTile(
                   leading: const Icon(Icons.auto_awesome_outlined),
-                  title: const Text('Planowanie zdaniem'),
-                  subtitle: const Text('Adres modelu i włącznik warstwy AI'),
+                  title: Text(l.aiSettingsTitle),
+                  subtitle: Text(l.aiSettingsSubtitle),
                   onTap: () {
                     Navigator.of(context).pop();
                     onOpenAi();
@@ -116,32 +121,33 @@ Future<void> showAvoidSheet(BuildContext context, PlannerModel model) {
       animation: model,
       builder: (context, _) {
         final a = model.avoid;
+        final l = AppLocalizations.of(context);
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SheetTitle('Których dróg unikać?'),
+            SheetTitle(l.avoidSheetTitle),
             _AvoidTile(
               icon: Icons.directions_car,
-              label: 'Autostrady i ekspresówki',
+              label: l.avoidMotorways,
               value: a.motorways,
               onChanged: (v) => model.setAvoid(a.copyWith(motorways: v)),
             ),
             _AvoidTile(
               icon: Icons.timeline,
-              label: 'Drogi główne',
+              label: l.avoidMainRoads,
               value: a.mainRoads,
               onChanged: (v) => model.setAvoid(a.copyWith(mainRoads: v)),
             ),
             _AvoidTile(
               icon: Icons.grain,
-              label: 'Nawierzchnie nieutwardzone',
+              label: l.avoidUnpaved,
               value: a.unpaved,
               onChanged: (v) => model.setAvoid(a.copyWith(unpaved: v)),
             ),
             _AvoidTile(
               icon: Icons.directions_boat,
-              label: 'Promy',
+              label: l.avoidFerries,
               value: a.ferries,
               onChanged: (v) => model.setAvoid(a.copyWith(ferries: v)),
             ),
@@ -151,8 +157,7 @@ Future<void> showAvoidSheet(BuildContext context, PlannerModel model) {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Text(
-                'Zakaz jest bezwzględny — silnik nadłoży drogi, zamiast '
-                'poprowadzić trasę zakazanym odcinkiem.',
+                l.avoidStrict,
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
@@ -173,15 +178,16 @@ Future<void> showWaypointSheet(BuildContext context, PlannerModel model) {
       animation: model,
       builder: (context, _) {
         final waypoints = model.waypoints;
+        final l = AppLocalizations.of(context);
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SheetTitle('Punkty trasy'),
+            SheetTitle(l.waypointsSheetTitle),
             if (waypoints.isEmpty)
-              const Padding(
-                padding: EdgeInsets.fromLTRB(8, 0, 8, 16),
-                child: Text('Dotknij mapy, by dodać pierwszy punkt.'),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
+                child: Text(l.waypointsEmpty),
               )
             else
               ConstrainedBox(
@@ -213,7 +219,7 @@ Future<void> showWaypointSheet(BuildContext context, PlannerModel model) {
                     Navigator.of(context).pop();
                   },
                   icon: const Icon(Icons.swap_vert),
-                  label: const Text('Odwróć trasę'),
+                  label: Text(l.waypointsReverse),
                 ),
               ),
             if (waypoints.isNotEmpty)
@@ -225,7 +231,7 @@ Future<void> showWaypointSheet(BuildContext context, PlannerModel model) {
                     Navigator.of(context).pop();
                   },
                   icon: const Icon(Icons.clear_all),
-                  label: const Text('Wyczyść wszystkie'),
+                  label: Text(l.waypointsClearAll),
                 ),
               ),
           ],
@@ -250,10 +256,10 @@ class _WaypointTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final (color, icon, role) = switch (waypoint.kind) {
-      core.WaypointKind.start => (Colors.green.shade700, Icons.trip_origin, 'Start'),
-      core.WaypointKind.finish => (scheme.primary, Icons.flag, 'Meta'),
-      core.WaypointKind.via => (scheme.secondary, null, 'Punkt $index'),
+    final (color, icon) = switch (waypoint.kind) {
+      core.WaypointKind.start => (Colors.green.shade700, Icons.trip_origin),
+      core.WaypointKind.finish => (scheme.primary, Icons.flag),
+      core.WaypointKind.via => (scheme.secondary, null),
     };
     final p = waypoint.position;
     return ListTile(
@@ -262,7 +268,7 @@ class _WaypointTile extends StatelessWidget {
         foregroundColor: scheme.onPrimary,
         child: icon != null ? Icon(icon, size: 20) : Text('$index'),
       ),
-      title: Text(core.waypointDisplayLabel(waypoint, index)),
+      title: Text(Phrases.of(context).messages.waypointLabel(waypoint, index)),
       subtitle: Text(
         '${p.lat.toStringAsFixed(4)}, ${p.lon.toStringAsFixed(4)}',
         style: Theme.of(context).textTheme.bodySmall,
@@ -273,7 +279,7 @@ class _WaypointTile extends StatelessWidget {
           IconButton(
             onPressed: onRemove,
             icon: const Icon(Icons.close),
-            tooltip: 'Usuń punkt',
+            tooltip: AppLocalizations.of(context).waypointRemove,
           ),
           ReorderableDragStartListener(
             index: index,
@@ -311,6 +317,7 @@ Future<LoopRequest?> showLoopSheet(
   bool placesAvailable = true,
 }) {
   return _open<LoopRequest>(context, (context) {
+    final l = AppLocalizations.of(context);
     var km = initialKm.toDouble();
     var hours = 3.0;
     var byTime = false;
@@ -321,11 +328,11 @@ Future<LoopRequest?> showLoopSheet(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SheetTitle('Pętla — wróć tam, skąd ruszyłeś'),
+          SheetTitle(l.loopSheetTitle),
           SegmentedButton<bool>(
-            segments: const [
-              ButtonSegment(value: false, label: Text('Dystans')),
-              ButtonSegment(value: true, label: Text('Czas jazdy')),
+            segments: [
+              ButtonSegment(value: false, label: Text(l.statDistance)),
+              ButtonSegment(value: true, label: Text(l.statDuration)),
             ],
             selected: {byTime},
             onSelectionChanged: (s) => setState(() => byTime = s.first),
@@ -398,13 +405,13 @@ Future<LoopRequest?> showLoopSheet(
           ListTile(
             dense: true,
             leading: const Icon(Icons.my_location),
-            title: const Text('Start'),
+            title: Text(l.loopStart),
             trailing: Text(startLabel),
           ),
           ListTile(
             dense: true,
             leading: const Icon(Icons.route),
-            title: const Text('Charakter trasy'),
+            title: Text(l.loopProfile),
             trailing: Text(profileLabel),
           ),
           const SizedBox(height: 8),
@@ -415,7 +422,7 @@ Future<LoopRequest?> showLoopSheet(
             padding: const EdgeInsets.symmetric(horizontal: 4),
             child: Align(
               alignment: Alignment.centerLeft,
-              child: Text('Prowadź przez',
+              child: Text(l.loopAnchorsTitle,
                   style: Theme.of(context).textTheme.titleSmall),
             ),
           ),
@@ -423,25 +430,24 @@ Future<LoopRequest?> showLoopSheet(
           for (final opcja in [
             (
               core.LoopAnchors.corridors,
-              'Kręte drogi',
+              l.loopAnchorsCorridors,
               corridorsAvailable
-                  ? 'Punkty lądują na krętych odcinkach z mapy krętości.'
-                  : 'Ta instancja nie ma bazy krętości.',
+                  ? l.loopAnchorsCorridorsHint
+                  : l.loopAnchorsCorridorsMissing,
               corridorsAvailable,
             ),
             (
               core.LoopAnchors.places,
-              'Miejscowości',
+              l.loopAnchorsPlaces,
               placesAvailable
-                  ? 'Przez miasteczka i wsie — będzie gdzie stanąć i zjeść.'
-                  : 'Ta instancja nie wystawia indeksu miejscowości.',
+                  ? l.loopAnchorsPlacesHint
+                  : l.loopAnchorsPlacesMissing,
               placesAvailable,
             ),
             (
               core.LoopAnchors.circle,
-              'Sam okrąg',
-              'Bez dociągania do czegokolwiek. Tylko dystans i powrót '
-                  'w to samo miejsce.',
+              l.loopAnchorsCircle,
+              l.loopAnchorsCircleHint,
               true,
             ),
           ])
@@ -463,7 +469,7 @@ Future<LoopRequest?> showLoopSheet(
               anchors: anchors,
             )),
             icon: const Icon(Icons.loop),
-            label: const Text('Ułóż pętlę'),
+            label: Text(l.loopBuild),
           ),
         ],
       ),
@@ -607,21 +613,22 @@ Future<void> showRouteHazardsSheet(
   required void Function(core.Hazard hazard) onShowOnMap,
   required void Function(core.Hazard hazard) onHide,
 }) {
-  final phrases = const PlHazardPhrases();
   return _open<void>(context, (context) {
+    final phrases = Phrases.of(context).hazards;
+    final l = AppLocalizations.of(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SheetTitle('Ostrzeżenia na trasie'),
+        SheetTitle(l.hazardsSheetTitle),
         for (final hit in hazards) ...[
           ListTile(
             leading: Icon(hazardIcon(hit.hazard.kind),
                 color: Theme.of(context).colorScheme.error),
             title: Text(phrases.label(hit.hazard.kind)),
             subtitle: Text(
-              '${(hit.atM / 1000).toStringAsFixed(1)} km od startu'
-              '${hit.hazard.name == null ? '' : ' · ${hit.hazard.name}'}',
+              l.hazardFromStart((hit.atM / 1000).toStringAsFixed(1)) +
+                  (hit.hazard.name == null ? '' : ' · ${hit.hazard.name}'),
             ),
             trailing: PopupMenuButton<String>(
               onSelected: (v) {
@@ -633,13 +640,13 @@ Future<void> showRouteHazardsSheet(
                 }
               },
               itemBuilder: (context) => [
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'map',
-                  child: Text('Pokaż na mapie'),
+                  child: Text(l.hazardShowOnMap),
                 ),
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'hide',
-                  child: Text('Ukryj na tej trasie'),
+                  child: Text(l.hazardHideOnRoute),
                 ),
               ],
             ),
@@ -664,7 +671,8 @@ Future<void> showHazardSheet(
   return _open<void>(context, (context) {
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
-    final label = const PlHazardPhrases().label(hazard.kind);
+    final label = Phrases.of(context).hazards.label(hazard.kind);
+    final l = AppLocalizations.of(context);
     final position = hazard.position;
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -696,22 +704,22 @@ Future<void> showHazardSheet(
         if (hazard.isSection && hazard.lengthM != null)
           _DetailRow(
             icon: Icons.straighten,
-            label: 'Długość odcinka',
+            label: l.hazardSectionLength,
             value: '${(hazard.lengthM! / 1000).toStringAsFixed(1)} km',
           ),
         _DetailRow(
           icon: Icons.my_location,
-          label: 'Współrzędne',
+          label: l.hazardCoordinates,
           value: '${position.lat.toStringAsFixed(5)}, '
               '${position.lon.toStringAsFixed(5)}',
         ),
         _DetailRow(
           icon: Icons.verified_outlined,
-          label: 'Źródło',
+          label: l.hazardSource,
           value: switch (hazard.source) {
-            'gitd' => 'Rejestr GITD (CANARD), CC0',
+            'gitd' => l.hazardSourceGitd,
             'osm' => 'OpenStreetMap, ODbL',
-            _ => hazard.source ?? 'nieznane',
+            _ => hazard.source ?? l.hazardSourceUnknown,
           },
         ),
         if (onAddWaypoint != null) ...[
@@ -722,7 +730,7 @@ Future<void> showHazardSheet(
               onAddWaypoint();
             },
             icon: const Icon(Icons.add_location_alt_outlined),
-            label: const Text('Dodaj jako punkt trasy'),
+            label: Text(l.hazardAddAsWaypoint),
           ),
         ],
         if (attribution != null) ...[
@@ -793,7 +801,8 @@ class _SearchBodyState extends State<_SearchBody> {
   Timer? _debounce;
   List<core.Place> _results = const [];
   bool _busy = false;
-  String? _error;
+  /// Komunikat jako przepis — zdanie składa `build`, w bieżącym języku.
+  String Function(AppLocalizations l, Phrases p)? _error;
 
   /// Numer zapytania. Odpowiedź na nieaktualne wpisanie jest odrzucana —
   /// bez tego wolniejsze „Kiel” potrafi wrócić po szybszym „Kielce”.
@@ -831,25 +840,27 @@ class _SearchBodyState extends State<_SearchBody> {
       setState(() {
         _results = places;
         _busy = false;
-        _error = places.isEmpty ? 'Nic nie znaleziono.' : null;
+        _error = places.isEmpty ? (l, _) => l.searchNothingFound : null;
       });
     } on core.RoutingException catch (e) {
       if (!mounted || generation != _generation) return;
       setState(() {
         _busy = false;
-        _error = routingMessage(e.reason);
+        _error = (_, p) => p.messages.routing(e.reason);
       });
     } on Object catch (_) {
       if (!mounted || generation != _generation) return;
       setState(() {
         _busy = false;
-        _error = 'Nie udało się połączyć z instancją.';
+        _error = (l, _) => l.searchConnectionFailed;
       });
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final error = _error?.call(l, Phrases.of(context));
     return Padding(
       padding: EdgeInsets.only(
         left: 12,
@@ -869,7 +880,7 @@ class _SearchBodyState extends State<_SearchBody> {
               _run(v);
             },
             decoration: InputDecoration(
-              hintText: 'Miejscowość, ulica, obiekt…',
+              hintText: l.searchHint,
               prefixIcon: const Icon(Icons.search),
               suffixIcon: _busy
                   ? const Padding(
@@ -886,16 +897,16 @@ class _SearchBodyState extends State<_SearchBody> {
                         _onChanged('');
                       },
                       icon: const Icon(Icons.close),
-                      tooltip: 'Wyczyść',
+                      tooltip: l.sheetClear,
                     ),
               border: const OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: 8),
-          if (_error != null)
+          if (error != null)
             Padding(
               padding: const EdgeInsets.all(12),
-              child: Text(_error!),
+              child: Text(error),
             ),
           Flexible(
             child: ListView.builder(
@@ -951,11 +962,13 @@ Future<WaypointAction?> showWaypointDetailSheet(
 
     final w = waypoints[index];
     final scheme = Theme.of(context).colorScheme;
-    final (color, icon, role) = switch (w.kind) {
-      core.WaypointKind.start =>
-        (Colors.green.shade700, Icons.trip_origin, 'Start'),
-      core.WaypointKind.finish => (scheme.primary, Icons.flag, 'Meta'),
-      core.WaypointKind.via => (scheme.secondary, null, 'Punkt ${index + 1}'),
+    final l = AppLocalizations.of(context);
+    final role =
+        Phrases.of(context).messages.waypointRole(w.kind, index + 1);
+    final (color, icon) = switch (w.kind) {
+      core.WaypointKind.start => (Colors.green.shade700, Icons.trip_origin),
+      core.WaypointKind.finish => (scheme.primary, Icons.flag),
+      core.WaypointKind.via => (scheme.secondary, null),
     };
     final p = w.position;
 
@@ -1000,7 +1013,7 @@ Future<WaypointAction?> showWaypointDetailSheet(
                 onPressed: () =>
                     Navigator.of(context).pop(WaypointAction.move),
                 icon: const Icon(Icons.open_with),
-                label: const Text('Przesuń'),
+                label: Text(l.waypointMove),
               ),
             ),
             const SizedBox(width: MotoSpace.sm),
@@ -1009,7 +1022,7 @@ Future<WaypointAction?> showWaypointDetailSheet(
                 onPressed: () =>
                     Navigator.of(context).pop(WaypointAction.remove),
                 icon: const Icon(Icons.delete_outline),
-                label: const Text('Usuń'),
+                label: Text(l.waypointDelete),
                 style: OutlinedButton.styleFrom(foregroundColor: scheme.error),
               ),
             ),
@@ -1038,7 +1051,9 @@ class _WaypointWhere extends StatefulWidget {
 }
 
 class _WaypointWhereState extends State<_WaypointWhere> {
-  String? _where;
+  /// Znalezione miejsce: nazwa, odległość w metrach, opis. Zdanie składa
+  /// `build` — w języku, który obowiązuje w chwili rysowania.
+  (String, int, String?)? _where;
   bool _busy = false;
 
   @override
@@ -1051,19 +1066,18 @@ class _WaypointWhereState extends State<_WaypointWhere> {
     final places = widget.model.places;
     if (places == null) return;
     setState(() => _busy = true);
-    String? found;
+    (String, int, String?)? found;
     try {
       final near = await places.near(widget.position, 15000,
           limit: 1, maxRank: 4);
       if (near.isNotEmpty) {
         final place = near.first;
         final detail = place.place.detail;
-        final distance =
-            core.haversine(widget.position, place.position).round();
-        found = distance < 500
-            ? place.name
-            : 'okolice: ${place.name} (${(distance / 1000).toStringAsFixed(1)} km)';
-        if (detail != null && detail.isNotEmpty) found = '$found, $detail';
+        found = (
+          place.name,
+          core.haversine(widget.position, place.position).round(),
+          detail == null || detail.isEmpty ? null : detail,
+        );
       }
     } catch (_) {
       // Brak nazwy jest gorszy od nazwy, ale lepszy od wywalonego arkusza.
@@ -1078,11 +1092,20 @@ class _WaypointWhereState extends State<_WaypointWhere> {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     if (_busy) {
-      return const InfoRow(icon: Icons.place_outlined, text: 'Sprawdzam…');
+      return InfoRow(icon: Icons.place_outlined, text: l.waypointChecking);
     }
     final where = _where;
     if (where == null) return const SizedBox.shrink();
-    return InfoRow(icon: Icons.place_outlined, text: where, highlight: true);
+    final (name, distance, detail) = where;
+    final place = distance < 500
+        ? name
+        : l.waypointNear(name, (distance / 1000).toStringAsFixed(1));
+    return InfoRow(
+      icon: Icons.place_outlined,
+      text: detail == null ? place : '$place, $detail',
+      highlight: true,
+    );
   }
 }

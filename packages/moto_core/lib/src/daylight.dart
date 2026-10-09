@@ -114,16 +114,4 @@ abstract final class SolarClock {
     final eta = now.add(Duration(seconds: remainingS));
     return !isDaylight(at, eta);
   }
-
-  /// Krótkie ostrzeżenie do UI albo `null`, gdy jest jasno.
-  static String? darknessWarning(LatLng at, DateTime now, int remainingS) {
-    if (!arrivesAfterDark(at, now, remainingS)) return null;
-    final sunset = sunsetLocal(at, now);
-    if (sunset == null) {
-      return 'Przyjazd po zmroku — włącz światła.';
-    }
-    final hh = sunset.hour.toString().padLeft(2, '0');
-    final mm = sunset.minute.toString().padLeft(2, '0');
-    return 'Zmrok ok. $hh:$mm — dojedziesz po ciemku.';
-  }
 }

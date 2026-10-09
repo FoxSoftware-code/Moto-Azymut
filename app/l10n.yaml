@@ -1,0 +1,10 @@
+# Teksty interfejsu. Szablonem jest polski - to podstawowy język produktu,
+# a brakujący klucz w innym języku ma się wywalić w gen-l10n, nie w aplikacji.
+#
+# Mowa nawigacji i zdania z odmianą rzeczowników NIE idą tutaj, patrz
+# ARCHITECTURE.md -> "Mowa nawigacji nie idzie do ARB".
+arb-dir: lib/l10n
+template-arb-file: app_pl.arb
+output-localization-file: app_localizations.dart
+output-class: AppLocalizations
+nullable-getter: false

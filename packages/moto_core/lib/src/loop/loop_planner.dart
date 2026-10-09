@@ -73,13 +73,29 @@ class LoopCandidate {
 /// 5. scoring: dystans, krętość, udział dróg głównych, powtórki
 /// 6. kilkanaście kandydatów → trzy najlepsze
 class LoopPlanner {
+  /// Dawny stały promień snapowania (do faz 0–6). Zostaje jako punkt
+  /// odniesienia dla `tool/calibrate_loop.dart --snap 15000`.
+  static const double defaultSnapRadiusM = 15000;
+
+  /// Promień snapowania proporcjonalny do promienia okręgu kotwic: połowa
+  /// promienia, w granicach 3–15 km.
+  ///
+  /// Przy stałych 15 km i pętli 100 km (okrąg ~10 km) kotwica potrafi uciec
+  /// do korytarza dalej od startu niż sam okrąg — wtedy `k` przestaje
+  /// cokolwiek sterować. Pomiar z października 2026 (świętokrzyskie,
+  /// 6 startów × 60/100/150 km): przy stałym snapie p90 odchyłki dystansu
+  /// wynosiło 70–138% dla **każdego** `k`, przy skalowanym 12–21% w okolicy
+  /// optimum. ARCHITECTURE.md → „Trasa pętlowa”.
+  static double snapRadiusFor(int distanceM, double circleFactor) =>
+      (distanceM / (2 * math.pi) * circleFactor * 0.5).clamp(3000.0, 15000.0);
+
   LoopPlanner({
     required this.routing,
     this.corridors,
     this.places,
     this.scorer = const LoopScorer(),
-    this.circleFactor = 0.65,
-    this.snapRadiusM = 15000,
+    this.circleFactor = 0.55,
+    this.snapRadiusM,
     this.candidateCount = 16,
     this.resultCount = 3,
     this.maxRepeatShare = 0.35,
@@ -111,15 +127,20 @@ class LoopPlanner {
   /// `R = D / (2π) × k`. Współczynnik zbija promień, bo drogi nie
   /// biegną po okręgu — realna trasa jest dłuższa niż obwód.
   ///
-  /// 0.65 to wciąż wartość zgadnięta, ale już **mierzalna**:
-  /// `tool/calibrate_loop.dart` liczy medianę i p90 odchyłki od zadanego
-  /// dystansu dla siatki `k` na żywej instancji. Przy podmianie tej liczby
-  /// nie trzeba ruszać testów — czytają ją stąd.
+  /// 0.55 jest **zmierzone** (`tool/calibrate_loop.dart`, snap skalowany):
+  /// mediana odchyłki 5,1%, p90 12,5%, średni znak +5%. Zgadnięte wcześniej
+  /// 0.65 dawało niższą medianę (3,2%), ale p90 20,8% — a dla kierowcy
+  /// liczy się ogon: pętla o 30 km za długa psuje dzień bardziej, niż
+  /// 3 km różnicy w typowym przypadku. Próbka to jedno województwo, więc
+  /// pomiar warto powtórzyć na górach i na nizinach. Przy podmianie tej
+  /// liczby nie trzeba ruszać testów — czytają ją stąd.
   final double circleFactor;
 
   final double maxRepeatShare;
 
-  final double snapRadiusM;
+  /// Stały promień snapowania. `null` — skalowany z długością pętli
+  /// ([snapRadiusFor]), i tak ma być w produkcji.
+  final double? snapRadiusM;
   final int candidateCount;
   final int resultCount;
 
@@ -182,6 +203,7 @@ class LoopPlanner {
     }
     final rnd = math.Random(seed ?? DateTime.now().millisecondsSinceEpoch);
     final radius = distanceM / (2 * math.pi) * circleFactor;
+    final snapRadius = snapRadiusM ?? snapRadiusFor(distanceM, circleFactor);
 
     final candidates = <LoopCandidate>[];
     var done = 0;
@@ -201,7 +223,7 @@ class LoopPlanner {
       final used = <int>{};
       final placeNames = <String>[];
       for (final p in raw) {
-        final hit = await _snap(p, used, anchors, placeNames);
+        final hit = await _snap(p, snapRadius, used, anchors, placeNames);
         snapped.add(hit.$1);
         final name = hit.$2;
         if (name != null && !names.contains(name)) names.add(name);
@@ -296,6 +318,7 @@ class LoopPlanner {
   /// mniej kręty.
   Future<(LatLng, String?)> _snap(
     LatLng p,
+    double radius,
     Set<int> used,
     LoopAnchors mode,
     List<String> placeNames,
@@ -304,16 +327,17 @@ class LoopPlanner {
       case LoopAnchors.circle:
         return (p, null);
       case LoopAnchors.places:
-        return _snapToPlace(p, used, placeNames);
+        return _snapToPlace(p, radius, used, placeNames);
       case LoopAnchors.corridors:
-        return _snapToCorridor(p, used);
+        return _snapToCorridor(p, radius, used);
     }
   }
 
-  Future<(LatLng, String?)> _snapToCorridor(LatLng p, Set<int> used) async {
+  Future<(LatLng, String?)> _snapToCorridor(
+      LatLng p, double radius, Set<int> used) async {
     final source = corridors;
     if (source == null) return (p, null);
-    final hits = await source.near(p, snapRadiusM, limit: 8, maxCurvature: 0.92);
+    final hits = await source.near(p, radius, limit: 8, maxCurvature: 0.92);
     for (final hit in hits) {
       if (!used.add(hit.id)) continue;
       return (hit.mid, hit.name);
@@ -329,6 +353,7 @@ class LoopPlanner {
   /// („znowu Wólka”).
   Future<(LatLng, String?)> _snapToPlace(
     LatLng p,
+    double radius,
     Set<int> used,
     List<String> placeNames,
   ) async {
@@ -337,7 +362,7 @@ class LoopPlanner {
     // maxRank 2, a nie 3: przy 3 wchodzą dzielnice („Śródmieście”), przez co
     // kilka kotwic potrafi wylądować w tym samym mieście, a opis pętli mówi
     // o dzielnicach zamiast o miejscowościach. 2 to miasto, miasteczko, wieś.
-    final hits = await source.near(p, snapRadiusM, limit: 12, maxRank: 2);
+    final hits = await source.near(p, radius, limit: 12, maxRank: 2);
     for (final hit in hits) {
       if (placeNames.contains(hit.name)) continue;
       placeNames.add(hit.name);

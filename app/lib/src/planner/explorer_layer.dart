@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:moto_router/l10n/app_localizations.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' as fm;
 import 'package:moto_core/moto_core.dart' as core;
@@ -170,13 +171,13 @@ class _ExplorerLegendState extends State<ExplorerLegend> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    _row(const Color(0x664A90D9), 'Jasne = jechałeś'),
+                    _row(const Color(0x664A90D9), AppLocalizations.of(context).explorerRidden),
                     const SizedBox(height: 4),
-                    _row(const Color(0x33000000), 'Ciemne = jeszcze nie'),
+                    _row(const Color(0x33000000), AppLocalizations.of(context).explorerNotYet),
                     if (widget.showFogHint) ...[
                       const SizedBox(height: 4),
                       Text(
-                        'Przybliż, by zobaczyć luki',
+                        AppLocalizations.of(context).explorerZoomHint,
                         style: Theme.of(context).textTheme.labelSmall,
                       ),
                     ],

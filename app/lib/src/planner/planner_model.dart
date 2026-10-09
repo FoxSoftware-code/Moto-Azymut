@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:moto_core/moto_core.dart';
 
-import '../text/routing_text.dart';
+import '../data/instance_compatibility.dart';
+import '../text/phrases.dart';
+import '../text/pl_phrases.dart';
 
 /// Stan planera. Trzyma punkty, profil, suwaki i ostatnio policzoną trasę.
 ///
@@ -51,7 +53,7 @@ class PlannerModel extends ChangeNotifier {
 
   /// Dlaczego „Zdaniem” nie działa mimo że instancja odpowiada — np. starsza
   /// wersja API. `null`, gdy brak planera z innego powodu albo działa.
-  final String? aiBlockReason;
+  final ApiCompatibility? aiBlockReason;
 
   bool get canPlanWithAi => tripPlanner != null;
 
@@ -131,14 +133,15 @@ class PlannerModel extends ChangeNotifier {
 
   /// Ostrzeżenie o gorszej jakości pętli. Bez bazy korytarzy punkty
   /// lądują tam, gdzie wypadnie okrąg, a nie na krętej drodze.
-  String? _loopWarning;
-  String? get loopWarning => _loopWarning;
+  String Function(Phrases)? _loopWarning;
+  String? get loopWarning => _loopWarning?.call(phrases);
 
   /// Co warstwa AI zrobiła inaczej, niż brzmiało zdanie. Pokazywane wprost:
   /// „prosiłeś o wodospady, w tej okolicy nie ma ani jednego” jest
   /// informacją, a cicha podmiana na coś innego — nie.
-  List<String> _aiNotes = const [];
-  List<String> get aiNotes => List.unmodifiable(_aiNotes);
+  List<TripNote> _aiNotes = const [];
+  List<String> get aiNotes =>
+      List.unmodifiable([for (final n in _aiNotes) phrases.messages.tripNote(n)]);
 
   /// Przystanki z ostatniego planowania zdaniem — z nazwami z OSM.
   List<Poi> _aiStops = const [];
@@ -147,8 +150,13 @@ class PlannerModel extends ChangeNotifier {
   bool _busy = false;
   bool get busy => _busy;
 
-  String? _error;
-  String? get error => _error;
+  /// Komunikaty trzymane jako przepis na zdanie, nie gotowe zdanie:
+  /// przełączenie języka ma przełożyć także to, co już wisi na ekranie.
+  /// Model dalej nie zna Fluttera — [phrases] ustawia aplikacja.
+  Phrases phrases = plPhrases;
+
+  String Function(Phrases)? _error;
+  String? get error => _error?.call(phrases);
 
   /// Rodzaj bledu, nie tylko jego tresc. UI moze dzieki temu potraktowac
   /// „punkt poza regionem" inaczej niz zerwana siec.
@@ -323,7 +331,7 @@ class PlannerModel extends ChangeNotifier {
       return true;
     } on RoutingException catch (e) {
       if (generation != _generation) return false;
-      _error = routingMessage(e.reason);
+      _error = (p) => p.messages.routing(e.reason);
       _errorKind = e.kind;
       return false;
     } finally {
@@ -357,7 +365,7 @@ class PlannerModel extends ChangeNotifier {
       return true;
     } on RoutingException catch (e) {
       if (generation != _generation) return false;
-      _error = routingMessage(e.reason);
+      _error = (p) => p.messages.routing(e.reason);
       _errorKind = e.kind;
       return false;
     } finally {
@@ -404,19 +412,19 @@ class PlannerModel extends ChangeNotifier {
         ..addAll(plan.waypoints);
       _route = plan.route;
       _aiStops = plan.stops;
-      _aiNotes = [for (final n in plan.notes) tripNote(n)];
+      _aiNotes = List.of(plan.notes);
       // Pętlę z warstwy AI meldujemy jako pętlę: karta ma mówić „Pętla",
       // a nie udawać, że użytkownik wyklikał te punkty sam.
       _loop = plan.intent.roundTrip;
       return true;
     } on AiException catch (e) {
       if (generation != _generation) return false;
-      _error = aiMessage(e.reason);
+      _error = (p) => p.messages.ai(e.reason);
       _errorKind = null;
       return false;
     } on RoutingException catch (e) {
       if (generation != _generation) return false;
-      _error = routingMessage(e.reason);
+      _error = (p) => p.messages.routing(e.reason);
       _errorKind = e.kind;
       return false;
     } finally {
@@ -443,23 +451,19 @@ class PlannerModel extends ChangeNotifier {
   /// Kolejność jest celowa: powtórki dotyczą **wyniku**, a brak bazy tylko
   /// sposobu jego liczenia. Kierowcy, który dostał trasę w połowie
   /// przejechaną dwa razy, nie interesuje, której bazy zabrakło.
-  String? _ostrzezenieDoPetli(
+  String Function(Phrases)? _ostrzezenieDoPetli(
       List<LoopCandidate> variants, LoopAnchors anchors) {
     if (variants.any((v) => v.overRepeatLimit)) {
       final najlepsza = variants
           .map((v) => v.score.repeatShare)
           .reduce((a, b) => a < b ? a : b);
-      return 'Trasa wraca po własnych śladach na '
-          '${(najlepsza * 100).round()}% dystansu. Spróbuj innego '
-          'dystansu albo ruszenia z innego punktu.';
+      return (p) => p.messages.loopRepeats(najlepsza);
     }
     if (anchors == LoopAnchors.corridors && corridors == null) {
-      return 'Pętla powstała bez mapy krętych dróg: punkty trafiły tam, '
-          'gdzie wypadł okrąg, a nie na kręte odcinki.';
+      return (p) => p.messages.loopWithoutCorridors;
     }
     if (anchors == LoopAnchors.places && places == null) {
-      return 'Ta instancja nie wystawia indeksu miejscowości — punkty '
-          'trafiły tam, gdzie wypadł okrąg.';
+      return (p) => p.messages.loopWithoutPlaces;
     }
     return null;
   }
@@ -499,7 +503,7 @@ class PlannerModel extends ChangeNotifier {
       return true;
     } on RoutingException catch (e) {
       if (generation != _generation) return false;
-      _error = routingMessage(e.reason);
+      _error = (p) => p.messages.routing(e.reason);
       _errorKind = e.kind;
       return false;
     } finally {
@@ -558,7 +562,7 @@ class PlannerModel extends ChangeNotifier {
         );
         if (ok) return true;
       }
-      _error = routingMessage(e.reason);
+      _error = (p) => p.messages.routing(e.reason);
       _errorKind = e.kind;
       return false;
     } finally {
@@ -594,8 +598,7 @@ class PlannerModel extends ChangeNotifier {
         ..addAll(_anchorsOf(route));
       _loop = true;
       _loopVariants = const [];
-      _loopWarning = 'Własny generator nie ułożył pętli w tej okolicy — '
-          'to trasa z wbudowanego algorytmu silnika.';
+      _loopWarning = (p) => p.messages.loopFromEngine;
       return true;
     } on RoutingException catch (_) {
       return false;
@@ -638,8 +641,11 @@ class PlannerModel extends ChangeNotifier {
         final near =
             await src.near(w.position, 15000, limit: 1, maxRank: 4);
         if (near.isEmpty) continue;
+        final hit = near.first;
         _waypoints[i] = w.copyWith(
-          name: formatNearPlaceLabel(w.position, near.first),
+          name: isAtPlace(w.position, hit)
+              ? hit.name
+              : phrases.messages.nearPlace(hit.name),
         );
         changed = true;
       } on Object catch (_) {
@@ -749,14 +755,12 @@ class PlannerModel extends ChangeNotifier {
   }
 
   String _defaultSavedName() {
-    final km = _route == null
-        ? null
-        : '${(_route!.distanceM / 1000).round()} km';
-    final start = _waypoints.first.name;
-    final finish = _waypoints.last.name;
-    if (start != null && finish != null) return '$start → $finish';
-    if (km != null) return 'Trasa $km';
-    return 'Trasa ${_waypoints.length} pkt';
+    return phrases.messages.routeName(
+      start: _waypoints.first.name,
+      finish: _waypoints.last.name,
+      km: _route == null ? null : (_route!.distanceM / 1000).round(),
+      points: _waypoints.length,
+    );
   }
 
   /// Wczytuje plan z linku. Trasy **nie liczy** — o tym decyduje ekran,

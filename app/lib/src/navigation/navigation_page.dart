@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' as fm;
 import 'package:moto_core/moto_core.dart' as core;
+import 'package:moto_router/l10n/app_localizations.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../data/track_store.dart';
@@ -14,12 +15,8 @@ import '../planner/track_sheets.dart';
 import '../track/track_recording_controller.dart';
 import '../ui/ui.dart';
 import 'navigation_controller.dart';
-import '../text/pl_phrases.dart';
+import '../text/phrases.dart';
 import 'position_source.dart';
-
-// Zdania nawigacji. Docelowo z locale — na razie jeden język, tak jak było.
-const _text = PlManeuverPhrases();
-const _hazards = PlHazardPhrases();
 
 /// Pochylenie kamery w izometrii. 48° to kompromis: niżej robi się gra
 /// wyścigowa bez czytelnych nazw ulic, wyżej przestaje być widać, co dalej.
@@ -113,10 +110,10 @@ extension on NavViewMode {
         NavViewMode.northUp => 'N',
       };
 
-  String get description => switch (this) {
-        NavViewMode.isometric3d => 'Widok izometryczny',
-        NavViewMode.follow2d => 'Widok śledzący z bliska',
-        NavViewMode.northUp => 'Widok z góry, północ na górze',
+  String description(AppLocalizations l) => switch (this) {
+        NavViewMode.isometric3d => l.navViewIsometric,
+        NavViewMode.follow2d => l.navViewFollow,
+        NavViewMode.northUp => l.navViewNorthUp,
       };
 
   /// Przybliżenie dobrane do zadania: izometria pokazuje dalej niż płaski
@@ -289,7 +286,7 @@ class _NavigationPageState extends State<NavigationPage> {
       if (!mounted) return;
       if (!ok) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Brak dostępu do lokalizacji.')),
+          SnackBar(content: Text(AppLocalizations.of(context).navNoLocationAccess)),
         );
       }
     }
@@ -626,163 +623,282 @@ class _NavigationPageState extends State<NavigationPage> {
   @override
   Widget build(BuildContext context) {
     final route = controller.route;
-    final phone = MediaQuery.sizeOf(context).shortestSide < 600;
+    final layout = MotoLayout.of(context);
+    // Język mógł się zmienić od wejścia w nawigację — zapowiedzi mają iść
+    // w tym samym, w którym jest ekran.
+    controller.phrases = Phrases.of(context);
 
-    // Mapa idzie przez CAŁY ekran, a dane pływają nad nią. Wcześniej cztery
-    // pasy (manewr, postęp, „potem”, ostrzeżenie) stały w kolumnie nad mapą
-    // i przy komplecie zostawiały jej niecałe pół wysokości — w izometrii
-    // znaczyło to „widzisz drogę na sto metrów przed sobą”.
     return Theme(
       data: motoDrivingTheme(widget.palette, _jasnosc),
       child: Builder(
         builder: (context) => Scaffold(
-          body: Stack(
-            children: [
-              Positioned.fill(child: _mapViewport(context, route)),
-
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: ListenableBuilder(
-                  listenable: _mapListenables,
-                  builder: (context, _) {
-                    final state = controller.state;
-                    final error = controller.error;
-                    final alarm = controller.rerouting ||
-                        (state?.offRoute ?? false);
-                    return SafeArea(
-                      bottom: false,
-                      child: Column(
-                        children: [
-                          if (error != null)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(
-                                  MotoSpace.sm, MotoSpace.sm, MotoSpace.sm, 0),
-                              child: _ErrorBanner(message: error),
-                            ),
-                          _KartaManewru(
-                            state: state,
-                            route: route,
-                            rerouting: controller.rerouting,
-                            suppressAlarm: error != null,
-                            speedLimitKmh:
-                                _speedLimitAt(route, state?.traveledM),
-                            canSkip: controller.canSkipVia &&
-                                !controller.rerouting &&
-                                error == null,
-                            onSkip: controller.skipNextVia,
-                          ),
-                          _RouteProgress(state: state, route: route),
-                          if (error == null && !alarm)
-                            _HazardStrip(state: state),
-                          if (widget.group != null)
-                            _GroupStrip(group: widget.group!),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-              ),
-
-              Positioned(
-                left: MotoSpace.md,
-                top: MediaQuery.paddingOf(context).top + 170,
-                child: Column(
-                  children: [
-                    if (!phone) ...[
-                      MapButton(
-                        icon: Icons.add,
-                        tooltip: 'Przybliż',
-                        onPressed: () => _zoom(1),
-                      ),
-                      const SizedBox(height: MotoSpace.sm),
-                      MapButton(
-                        icon: Icons.remove,
-                        tooltip: 'Oddal',
-                        onPressed: () => _zoom(-1),
-                      ),
-                      const SizedBox(height: MotoSpace.sm),
-                    ],
-                    ListenableBuilder(
-                      listenable: controller,
-                      builder: (context, _) => MapButton(
-                        icon: controller.muted
-                            ? Icons.volume_off
-                            : Icons.volume_up,
-                        tooltip:
-                            controller.muted ? 'Włącz głos' : 'Wycisz',
-                        selected: controller.muted,
-                        onPressed: controller.toggleMute,
-                      ),
-                    ),
-                    if (widget.trackRecording != null) ...[
-                      const SizedBox(height: MotoSpace.sm),
-                      MapButton(
-                        icon: widget.trackRecording!.isActive
-                            ? Icons.stop_circle_outlined
-                            : Icons.fiber_manual_record,
-                        tooltip: widget.trackRecording!.isActive
-                            ? 'Zatrzymaj nagrywanie'
-                            : 'Nagrywaj przejazd',
-                        selected: widget.trackRecording!.isActive,
-                        onPressed: _toggleRecording,
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-
-              Positioned(
-                right: MotoSpace.md,
-                top: MediaQuery.paddingOf(context).top + 170,
-                child: _ViewModeButton(mode: _mode, onTap: _cycleMode),
-              ),
-
-              // Przycisk powrotu **istnieje tylko wtedy**, gdy mapa uciekła
-              // spod kierowcy — wjeżdża skalą, bo nagłe pojawienie się
-              // elementu w kącie oka czyta się jak zdarzenie na drodze.
-              Positioned(
-                right: MotoSpace.lg,
-                bottom: 112,
-                child: ValueListenableBuilder<bool>(
-                  valueListenable: _followingVisible,
-                  builder: (context, following, _) {
-                    if (following) return const SizedBox.shrink();
-                    return TweenAnimationBuilder<double>(
-                      tween: Tween(begin: 0, end: 1),
-                      duration: MotoMotion.normal,
-                      curve: Curves.easeOutBack,
-                      builder: (context, t, child) =>
-                          Transform.scale(scale: t, child: child),
-                      child: FloatingActionButton.extended(
-                        onPressed: _recenter,
-                        icon: const Icon(Icons.my_location),
-                        label: const Text('Wróć do mnie'),
-                      ),
-                    );
-                  },
-                ),
-              ),
-
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: ListenableBuilder(
-                  listenable: controller,
-                  builder: (context, _) => _BottomBar(
-                    state: controller.state,
-                    position: controller.lastPosition,
-                    controller: controller,
-                    attribution: widget.attribution,
-                  ),
-                ),
-              ),
-            ],
-          ),
+          body: layout.isLandscape
+              ? _landscape(context, route)
+              : _portrait(context, route),
         ),
       ),
+    );
+  }
+
+  /// Pasy z danymi jazdy: błąd, karta manewru, postęp, ostrzeżenie, grupa.
+  /// Te same w obu układach — zmienia się tylko to, gdzie stoją.
+  List<Widget> _infoStrips(core.Route route, {bool compact = false}) {
+    final state = controller.state;
+    final error = controller.error;
+    final alarm = controller.rerouting || (state?.offRoute ?? false);
+    return [
+      if (error != null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+              MotoSpace.sm, MotoSpace.sm, MotoSpace.sm, 0),
+          child: _ErrorBanner(message: error, compact: compact),
+        ),
+      _KartaManewru(
+        state: state,
+        route: route,
+        rerouting: controller.rerouting,
+        suppressAlarm: error != null,
+        speedLimitKmh: _speedLimitAt(route, state?.traveledM),
+        canSkip: controller.canSkipVia && !controller.rerouting && error == null,
+        onSkip: controller.skipNextVia,
+        compact: compact,
+      ),
+      _RouteProgress(state: state, route: route),
+      if (error == null && !alarm) _HazardStrip(state: state),
+      if (widget.group != null) _GroupStrip(group: widget.group!),
+    ];
+  }
+
+  /// Przyciski kierowcy: zoom (poza telefonem), wyciszenie, nagrywanie.
+  Widget _driverButtons(BuildContext context, {required bool zoom}) {
+    final l = AppLocalizations.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (zoom) ...[
+          MapButton(
+            icon: Icons.add,
+            tooltip: l.mapZoomIn,
+            onPressed: () => _zoom(1),
+          ),
+          const SizedBox(height: MotoSpace.sm),
+          MapButton(
+            icon: Icons.remove,
+            tooltip: l.mapZoomOut,
+            onPressed: () => _zoom(-1),
+          ),
+          const SizedBox(height: MotoSpace.sm),
+        ],
+        ListenableBuilder(
+          listenable: controller,
+          builder: (context, _) => MapButton(
+            icon: controller.muted ? Icons.volume_off : Icons.volume_up,
+            tooltip: controller.muted ? l.navUnmute : l.navMute,
+            selected: controller.muted,
+            onPressed: controller.toggleMute,
+          ),
+        ),
+        if (widget.trackRecording != null) ...[
+          const SizedBox(height: MotoSpace.sm),
+          MapButton(
+            icon: widget.trackRecording!.isActive
+                ? Icons.stop_circle_outlined
+                : Icons.fiber_manual_record,
+            tooltip: widget.trackRecording!.isActive
+                ? l.navStopRecording
+                : l.navRecord,
+            selected: widget.trackRecording!.isActive,
+            onPressed: _toggleRecording,
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// Przycisk powrotu **istnieje tylko wtedy**, gdy mapa uciekła spod
+  /// kierowcy — wjeżdża skalą, bo nagłe pojawienie się elementu w kącie oka
+  /// czyta się jak zdarzenie na drodze.
+  Widget _recenterButton(BuildContext context) =>
+      ValueListenableBuilder<bool>(
+        valueListenable: _followingVisible,
+        builder: (context, following, _) {
+          if (following) return const SizedBox.shrink();
+          return TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: 1),
+            duration: MotoMotion.normal,
+            curve: Curves.easeOutBack,
+            builder: (context, t, child) =>
+                Transform.scale(scale: t, child: child),
+            child: FloatingActionButton.extended(
+              onPressed: _recenter,
+              icon: const Icon(Icons.my_location),
+              label: Text(AppLocalizations.of(context).navRecenter),
+            ),
+          );
+        },
+      );
+
+  Widget _bottomBar({bool panel = false}) => ListenableBuilder(
+        listenable: controller,
+        builder: (context, _) => _BottomBar(
+          state: controller.state,
+          position: controller.lastPosition,
+          controller: controller,
+          attribution: widget.attribution,
+          panel: panel,
+          speedLimitKmh: panel
+              ? _speedLimitAt(controller.route, controller.state?.traveledM)
+              : null,
+        ),
+      );
+
+  /// Układ pionowy: mapa przez CAŁY ekran, a dane pływają nad nią.
+  ///
+  /// Wcześniej cztery pasy (manewr, postęp, „potem”, ostrzeżenie) stały
+  /// w kolumnie nad mapą i przy komplecie zostawiały jej niecałe pół
+  /// wysokości — w izometrii znaczyło to „widzisz drogę na sto metrów
+  /// przed sobą”.
+  Widget _portrait(BuildContext context, core.Route route) {
+    final phone = MediaQuery.sizeOf(context).shortestSide < 600;
+    return Stack(
+      children: [
+        Positioned.fill(child: _mapViewport(context, route)),
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: ListenableBuilder(
+            listenable: _mapListenables,
+            builder: (context, _) => SafeArea(
+              bottom: false,
+              child: Column(
+                children: [
+                  ..._infoStrips(route),
+                  // Przyciski **pod** kartą, w tej samej kolumnie, a nie na
+                  // sztywnej wysokości: karta rośnie razem ze zdaniem („na
+                  // rondzie 2. zjazd, w Bohaterów Warszawy” to trzy linie
+                  // plus „Potem”) i przypięte przyciski nachodziły na nią
+                  // na dużych telefonach. Pusta przestrzeń wiersza nie łapie
+                  // dotyku, więc mapa między przyciskami dalej się przesuwa.
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                        MotoSpace.md, MotoSpace.md, MotoSpace.md, 0),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _driverButtons(context, zoom: !phone),
+                        const Spacer(),
+                        _ViewModeButton(mode: _mode, onTap: _cycleMode),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          right: MotoSpace.lg,
+          bottom: 112,
+          child: _recenterButton(context),
+        ),
+        Positioned(left: 0, right: 0, bottom: 0, child: _bottomBar()),
+      ],
+    );
+  }
+
+  /// Układ poziomy: panel z danymi po lewej, mapa w reszcie szerokości.
+  ///
+  /// Na nawigacji 800×480 (320 dp wysokości) karta manewru nad mapą i pasek
+  /// pod nią zostawiały mapie pas na kilka centymetrów. Ekran jest szeroki,
+  /// więc dane idą w bok: wzrok i tak przeskakuje z drogi na ekran
+  /// w poziomie, a mapa zachowuje całą wysokość.
+  ///
+  /// Panel po lewej, przyciski po prawej stronie mapy — ruchome elementy
+  /// bliżej prawej ręki, która nie trzyma sprzęgła. Panel przewija się
+  /// w górnej części (przy powiększonej czcionce karta potrafi urosnąć),
+  /// ale prędkość, „Koniec” i atrybucja są przypięte do dołu.
+  Widget _landscape(BuildContext context, core.Route route) {
+    final size = MediaQuery.sizeOf(context);
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      children: [
+        SizedBox(
+          key: const ValueKey('navPanel'),
+          width: MotoLayout.panelExtent(context),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: scheme.surface,
+              boxShadow: [
+                BoxShadow(
+                  blurRadius: 16,
+                  offset: const Offset(2, 0),
+                  color: context.tokens.markerShadow.withValues(alpha: 0.18),
+                ),
+              ],
+            ),
+            child: SafeArea(
+              right: false,
+              child: Column(
+                children: [
+                  Expanded(
+                    child: SingleChildScrollView(
+                      child: ListenableBuilder(
+                        listenable: _mapListenables,
+                        builder: (context, _) => Column(
+                          children: [
+                            ..._infoStrips(route, compact: true),
+                            const SizedBox(height: MotoSpace.sm),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  _bottomBar(panel: true),
+                ],
+              ),
+            ),
+          ),
+        ),
+        Expanded(
+          // Mapa za panelem w kolejności rysowania nie ma znaczenia — nie
+          // zachodzą na siebie. Clip, bo izometria rysuje z zapasem i bez
+          // niego wylewałaby się pod panel.
+          child: ClipRect(
+            child: Stack(
+              children: [
+                Positioned.fill(child: _mapViewport(context, route)),
+                Positioned(
+                  top: 0,
+                  right: 0,
+                  child: SafeArea(
+                    left: false,
+                    bottom: false,
+                    child: Padding(
+                      padding: const EdgeInsets.all(MotoSpace.md),
+                      child: Column(
+                        children: [
+                          _ViewModeButton(mode: _mode, onTap: _cycleMode),
+                          const SizedBox(height: MotoSpace.md),
+                          // Zoom z przycisku tylko tam, gdzie kolumna
+                          // zmieści go w pionie — na 320 dp już nie.
+                          _driverButtons(context, zoom: size.height >= 400),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  key: const ValueKey('navRecenterSlot'),
+                  left: MotoSpace.lg,
+                  bottom: MotoSpace.lg + MediaQuery.paddingOf(context).bottom,
+                  child: _recenterButton(context),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -847,11 +963,16 @@ class _KartaManewru extends StatelessWidget {
     this.speedLimitKmh,
     this.canSkip = false,
     this.onSkip,
+    this.compact = false,
   });
 
   final core.NavigationState? state;
   final core.Route route;
   final bool rerouting;
+
+  /// Karta w panelu bocznym układu poziomego: ten sam układ, mniejsze
+  /// stopnie pisma i glif, bo panel ma ~260–380 dp szerokości.
+  final bool compact;
 
   /// Gdy jest juz baner bledu (np. brak regionu), nie duplikujemy alarmu
   /// „Zjechales z trasy" tym samym czerwonym pasem.
@@ -874,6 +995,23 @@ class _KartaManewru extends StatelessWidget {
     return null;
   }
 
+  /// Zdanie manewru w karcie kompaktowej: dwie linie i wielokropek.
+  /// Trzecia linia w panelu to już „potem” wypchnięte poza ekran.
+  Widget _headline(BuildContext context, String headline, Color foreground) =>
+      AnimatedSwitcher(
+        duration: MotoMotion.normal,
+        child: Text(
+          headline,
+          key: ValueKey(headline),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context)
+              .textTheme
+              .titleLarge
+              ?.copyWith(color: foreground, fontWeight: FontWeight.w600),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -884,22 +1022,24 @@ class _KartaManewru extends StatelessWidget {
     final alarm =
         !suppressAlarm && (rerouting || (state?.offRoute ?? false));
 
+    final l = AppLocalizations.of(context);
+    final maneuvers = Phrases.of(context).maneuvers;
     final String headline;
     final IconData icon;
     if (rerouting) {
-      headline = 'Przeliczam trasę…';
+      headline = l.navRerouting;
       icon = Icons.autorenew;
     } else if (arrived) {
-      headline = 'Jesteś na miejscu';
+      headline = maneuvers.arrived;
       icon = Icons.flag;
     } else if (!suppressAlarm && (state?.offRoute ?? false)) {
-      headline = 'Zjechałeś z trasy';
+      headline = maneuvers.offRoute;
       icon = Icons.error_outline;
     } else if (maneuver != null) {
-      headline = _text.maneuver(maneuver);
+      headline = maneuvers.maneuver(maneuver);
       icon = _maneuverIcon(maneuver.sign);
     } else {
-      headline = 'Czekam na sygnał…';
+      headline = l.navWaitingForSignal;
       icon = Icons.gps_not_fixed;
     }
 
@@ -927,11 +1067,58 @@ class _KartaManewru extends StatelessWidget {
             ),
           ],
         ),
-        padding: const EdgeInsets.symmetric(
-            horizontal: MotoSpace.lg, vertical: MotoSpace.md),
+        padding: EdgeInsets.symmetric(
+            horizontal: compact ? MotoSpace.md : MotoSpace.lg,
+            vertical: MotoSpace.md),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (compact)
+              // Panel ma ~260–380 dp: glif, tarcza i zdanie w jednym rzędzie
+              // zostawiały zdaniu ~150 dp i „na rondzie 3. zjazd,
+              // w Przedborską” szło w cztery linie, spychając „potem” pod
+              // dolny pasek. Tu dystans stoi obok glifu, a zdanie pod nimi
+              // na całą szerokość, najwyżej w dwóch liniach. Tarcza
+              // ograniczenia przeszła do dolnego paska, obok prędkości.
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      AnimatedSwitcher(
+                        duration: MotoMotion.normal,
+                        child: Icon(icon,
+                            key: ValueKey(icon), size: 56, color: foreground),
+                      ),
+                      const SizedBox(width: MotoSpace.md),
+                      if (distance != null && !arrived && !alarm)
+                        Expanded(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              maneuvers.distance(distance),
+                              maxLines: 1,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .displaySmall
+                                  ?.copyWith(
+                                      color: foreground,
+                                      fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        )
+                      else
+                        Expanded(child: _headline(context, headline, foreground)),
+                    ],
+                  ),
+                  if (distance != null && !arrived && !alarm) ...[
+                    const SizedBox(height: MotoSpace.xs),
+                    _headline(context, headline, foreground),
+                  ],
+                ],
+              )
+            else
             Row(
               children: [
                 AnimatedSwitcher(
@@ -951,7 +1138,7 @@ class _KartaManewru extends StatelessWidget {
                     children: [
                       if (distance != null && !arrived && !alarm)
                         Text(
-                          _text.distance(distance),
+                          maneuvers.distance(distance),
                           style: Theme.of(context)
                               .textTheme
                               .displaySmall
@@ -983,7 +1170,7 @@ class _KartaManewru extends StatelessWidget {
                 child: TextButton.icon(
                   onPressed: onSkip,
                   icon: const Icon(Icons.skip_next),
-                  label: const Text('Pomiń punkt'),
+                  label: Text(l.navSkipPoint),
                 ),
               ),
             ],
@@ -1008,7 +1195,8 @@ class _KartaManewru extends StatelessWidget {
                       // GraphHopper daje w `distance` odcinek OD tej instrukcji
                       // DO nastepnej, wiec do kolejnego manewru jest tyle, co
                       // do biezacego, plus ten odcinek.
-                      'za ${_text.distance(toCurrent + state!.nextManeuver!.distanceM)}',
+                      l.navThen(maneuvers.distance(
+                          toCurrent + state!.nextManeuver!.distanceM)),
                       style: Theme.of(context)
                           .textTheme
                           .titleMedium
@@ -1029,9 +1217,13 @@ class _KartaManewru extends StatelessWidget {
 /// Błąd nie może wsuwać się w kolumnę i przesuwać mapy w dół —
 /// skok układu w ruchu jest gorszy niż sam błąd.
 class _ErrorBanner extends StatelessWidget {
-  const _ErrorBanner({required this.message});
+  const _ErrorBanner({required this.message, this.compact = false});
 
   final String message;
+
+  /// W panelu bocznym baner nie może zabierać karcie manewru połowy
+  /// wysokości: mniejsze marginesy i najwyżej dwie linie.
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -1041,7 +1233,9 @@ class _ErrorBanner extends StatelessWidget {
       borderRadius: BorderRadius.circular(12),
       elevation: 4,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        padding: compact
+            ? const EdgeInsets.fromLTRB(12, 4, 4, 4)
+            : const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Row(
           children: [
             Icon(Icons.warning_amber, color: scheme.onErrorContainer),
@@ -1049,12 +1243,14 @@ class _ErrorBanner extends StatelessWidget {
             Expanded(
               child: Text(
                 message,
+                maxLines: compact ? 2 : null,
+                overflow: compact ? TextOverflow.ellipsis : null,
                 style: TextStyle(color: scheme.onErrorContainer),
               ),
             ),
             TextButton(
               onPressed: () => Navigator.of(context).maybePop(),
-              child: const Text('Zakończ'),
+              child: Text(AppLocalizations.of(context).navEnd),
             ),
           ],
         ),
@@ -1069,11 +1265,23 @@ class _BottomBar extends StatelessWidget {
     required this.position,
     required this.controller,
     this.attribution,
+    this.panel = false,
+    this.speedLimitKmh,
   });
 
   final core.NavigationState? state;
   final DevicePosition? position;
   final NavigationController controller;
+
+  /// Dół panelu bocznego w układzie poziomym, a nie arkusz na dole ekranu:
+  /// bez zaokrąglenia i cienia do góry, a liczby ściskają się do szerokości
+  /// panelu zamiast zawijać się w dwie linie.
+  final bool panel;
+
+  /// Ograniczenie prędkości — tylko w panelu, gdzie stoi obok prędkości
+  /// (w pionie zostaje w karcie manewru). Porównanie dwóch liczb obok
+  /// siebie jest szybsze niż szukanie tarczy po drugiej stronie ekranu.
+  final int? speedLimitKmh;
 
   /// Atrybucja OSM jest wymogiem ODbL — musi być widoczna zawsze, gdy widać
   /// mapę, także w trakcie jazdy. Siedzi w pasku, a nie jako plakietka na
@@ -1099,28 +1307,54 @@ class _BottomBar extends StatelessWidget {
     final speedKmh = position?.speedMps == null
         ? null
         : (position!.speedMps! * 3.6).round();
-    final darkness = s == null
-        ? null
-        : core.SolarClock.darknessWarning(
-            controller.route.points.last,
-            DateTime.now(),
-            s.remainingS,
-          );
+    final l = AppLocalizations.of(context);
+    final end = controller.route.points.last;
+    final now = DateTime.now();
+    final darkness =
+        s == null || !core.SolarClock.arrivesAfterDark(end, now, s.remainingS)
+            ? null
+            : Phrases.of(context)
+                .messages
+                .darkness(core.SolarClock.sunsetLocal(end, now));
+
+    // W panelu kolumna ma ~80 dp: „128.4 km” w `headlineSmall` zawinęłoby
+    // się w dwie linie i przesunęło prędkość. Ściśnięcie czyta się lepiej.
+    Widget stat(String value, String label) {
+      final block = StatBlock(value: value, label: label);
+      return Expanded(
+        child: panel
+            // Odstęp z prawej, bo ściśnięte kolumny stykały się cyframi
+            // („32.8 km53 min”).
+            ? Padding(
+                padding: const EdgeInsets.only(right: MotoSpace.md),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: block,
+                ),
+              )
+            : block,
+      );
+    }
 
     return DecoratedBox(
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surface,
-        borderRadius: MotoRadius.sheet,
+        borderRadius: panel ? null : MotoRadius.sheet,
         boxShadow: [
-          BoxShadow(
-            blurRadius: 16,
-            offset: const Offset(0, -2),
-            color: context.tokens.markerShadow.withValues(alpha: 0.18),
-          ),
+          if (!panel)
+            BoxShadow(
+              blurRadius: 16,
+              offset: const Offset(0, -2),
+              color: context.tokens.markerShadow.withValues(alpha: 0.18),
+            ),
         ],
       ),
       child: Padding(
-        padding: EdgeInsets.fromLTRB(MotoSpace.lg, MotoSpace.md, MotoSpace.sm,
+        padding: EdgeInsets.fromLTRB(
+            panel ? MotoSpace.md : MotoSpace.lg,
+            panel ? MotoSpace.sm : MotoSpace.md,
+            MotoSpace.sm,
             MotoSpace.sm + MediaQuery.paddingOf(context).bottom),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1150,26 +1384,14 @@ class _BottomBar extends StatelessWidget {
             // zamiast przesuwać je przy każdej zmianie liczby.
             Row(
               children: [
-                Expanded(
-                  child: StatBlock(
-                    value: s == null ? '—' : _eta(s.remainingS),
-                    label: 'przyjazd',
-                  ),
+                stat(s == null ? '—' : _eta(s.remainingS), l.navEta),
+                stat(
+                  s == null
+                      ? '—'
+                      : '${(s.remainingM / 1000).toStringAsFixed(1)} km',
+                  l.navRemaining,
                 ),
-                Expanded(
-                  child: StatBlock(
-                    value: s == null
-                        ? '—'
-                        : '${(s.remainingM / 1000).toStringAsFixed(1)} km',
-                    label: 'zostało',
-                  ),
-                ),
-                Expanded(
-                  child: StatBlock(
-                    value: s == null ? '—' : _duration(s.remainingS),
-                    label: 'czas',
-                  ),
-                ),
+                stat(s == null ? '—' : _duration(s.remainingS), l.navTime),
               ],
             ),
             const SizedBox(height: 6),
@@ -1202,6 +1424,11 @@ class _BottomBar extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (panel && speedLimitKmh != null) ...[
+                  const SizedBox(width: MotoSpace.sm),
+                  SpeedLimitSign(kmh: speedLimitKmh!, size: 44),
+                  const Spacer(),
+                ],
                 const _EndButton(),
               ],
             ),
@@ -1239,14 +1466,14 @@ class _EndButton extends StatelessWidget {
       child: TextButton.icon(
         onPressed: () {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Przytrzymaj, żeby zakończyć nawigację'),
-              duration: Duration(seconds: 2),
+            SnackBar(
+              content: Text(AppLocalizations.of(context).navHoldToEnd),
+              duration: const Duration(seconds: 2),
             ),
           );
         },
         icon: const Icon(Icons.close),
-        label: const Text('Koniec'),
+        label: Text(AppLocalizations.of(context).navFinish),
       ),
     );
   }
@@ -1286,7 +1513,7 @@ class _ViewModeButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Tooltip(
-      message: '${mode.description} — dotknij, by zmienić',
+      message: AppLocalizations.of(context).navViewTooltip(mode.description(AppLocalizations.of(context))),
       child: Material(
         elevation: 3,
         shape: const CircleBorder(),
@@ -1384,7 +1611,7 @@ class _GroupStrip extends StatelessWidget {
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              PlStatusPhrases.groupAlert(swiezy.alert),
+              Phrases.of(context).status.groupAlert(swiezy.alert),
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
                     color: scheme.onSecondaryContainer,
                   ),
@@ -1422,7 +1649,8 @@ class _HazardStrip extends StatelessWidget {
       return const SizedBox.shrink();
     }
     final scheme = Theme.of(context).colorScheme;
-    final label = _hazards.label(hazard.kind);
+    final phrases = Phrases.of(context);
+    final label = phrases.hazards.label(hazard.kind);
     return Container(
       width: double.infinity,
       color: scheme.tertiaryContainer,
@@ -1442,7 +1670,7 @@ class _HazardStrip extends StatelessWidget {
             ),
           ),
           Text(
-            _text.distance(distance),
+            phrases.maneuvers.distance(distance),
             style: Theme.of(context).textTheme.titleLarge?.copyWith(
                   color: scheme.onTertiaryContainer,
                   fontWeight: FontWeight.bold,

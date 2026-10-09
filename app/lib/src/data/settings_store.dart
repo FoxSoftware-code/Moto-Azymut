@@ -29,6 +29,8 @@ class SettingsStore {
   static const _kAiKey = 'ai_key';
   static const _kPalette = 'palette';
   static const _kThemeMode = 'theme_mode';
+  static const _kLanguage = 'language';
+  static const _kOrientation = 'orientation';
   static const _kRiderId = 'rider_id';
   static const _kRiderLabel = 'rider_label';
   static const _kGroupMuted = 'group_muted';
@@ -175,6 +177,22 @@ class SettingsStore {
   String get themeModeName => _prefs.getString(_kThemeMode) ?? 'system';
   Future<void> setThemeModeName(String name) =>
       _prefs.setString(_kThemeMode, name);
+
+  /// Orientacja ekranu: `auto`, `landscape` albo `portrait`. Domyślnie
+  /// za czujnikiem; poziom na stałe jest dla nawigacji motocyklowych
+  /// i uchwytów, w których telefon stoi bokiem.
+  String get orientationName => _prefs.getString(_kOrientation) ?? 'auto';
+  Future<void> setOrientationName(String name) =>
+      _prefs.setString(_kOrientation, name);
+
+  /// Język interfejsu i mowy: kod języka (`pl`, `en`) albo `null` — za
+  /// systemem. Wymuszenie jest dla tych, którzy mają telefon po angielsku,
+  /// a jeżdżą po polsku (i odwrotnie: dla gościa z zagranicy na
+  /// pożyczonym telefonie).
+  String? get languageCode => _prefs.getString(_kLanguage);
+  Future<void> setLanguageCode(String? code) => code == null
+      ? _prefs.remove(_kLanguage)
+      : _prefs.setString(_kLanguage, code);
 
   /// Mój identyfikator w temacie grupy — środkowy człon `grupa/{uuid}/{ja}`.
   ///

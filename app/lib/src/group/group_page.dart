@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:moto_core/moto_core.dart';
+import 'package:moto_router/l10n/app_localizations.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../data/instance_config.dart';
-import '../text/pl_phrases.dart';
+import '../text/phrases.dart';
 import '../ui/ui.dart';
 import 'group_controller.dart';
 import 'group_invites.dart';
@@ -49,14 +50,15 @@ class GroupPage extends StatelessWidget {
   Widget build(BuildContext context) => AnimatedBuilder(
         animation: controller,
         builder: (context, _) => SettingsScaffold(
-          title: 'Jazda w grupie',
-          subtitle: PlStatusPhrases.groupPrivacySubtitle(privacyModel),
+          title: AppLocalizations.of(context).menuGroup,
+          subtitle:
+              Phrases.of(context).status.groupPrivacySubtitle(privacyModel),
           bottom: onLeave == null
               ? null
               : FilledButton.tonalIcon(
                   onPressed: onLeave,
                   icon: const Icon(Icons.logout),
-                  label: const Text('Wyjdź z grupy'),
+                  label: Text(AppLocalizations.of(context).groupLeave),
                 ),
           children: [
             _Polaczenie(controller: controller, invite: invite),
@@ -84,6 +86,7 @@ class _Polaczenie extends StatelessWidget {
   Widget build(BuildContext context) {
     final error = controller.error;
     final link = controller.linkMessage;
+    final l = AppLocalizations.of(context);
     return SectionCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -98,21 +101,20 @@ class _Polaczenie extends StatelessWidget {
             StatusBanner(
               tone: StatusTone.warning,
               message: link,
-              hint: 'Próbuję połączyć się dalej.',
+              hint: l.groupRetrying,
             )
           else
             StatusBanner(
               tone: StatusTone.success,
-              message: 'Grupa połączona.',
-              hint: 'Zaproszenie ważne do ${_godzina(invite.expiresAt)}.',
+              message: l.groupConnected,
+              hint: l.groupInviteValidUntil(_godzina(invite.expiresAt)),
             ),
           const SizedBox(height: MotoSpace.sm),
           // Bez tego zdania funkcja wygląda na zepsutą dokładnie wtedy, gdy
           // działa: kolega chowa telefon i wszyscy myślą, że go zgubili.
-          const InfoRow(
+          InfoRow(
             icon: Icons.screen_lock_portrait,
-            text: 'Twoja pozycja idzie także przy zgaszonym ekranie, dopóki '
-                'jesteś w grupie.',
+            text: l.groupBackgroundInfo,
           ),
         ],
       ),
@@ -129,27 +131,26 @@ class _Uczestnicy extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = controller.state;
     final riders = state?.riders ?? const <GroupRider>[];
+    final l = AppLocalizations.of(context);
     if (riders.isEmpty) {
-      return const SectionCard(
+      return SectionCard(
         child: EmptyState(
           icon: Icons.groups_outlined,
-          title: 'Jesteś sam w grupie',
-          message: 'Pokaż komuś kod QR z dołu ekranu albo wyślij link. '
-              'Nie trzeba zakładać konta.',
+          title: l.groupAloneTitle,
+          message: l.groupAloneMessage,
         ),
       );
     }
 
     final last = state?.last;
     return SectionCard(
-      title: 'Kolumna',
+      title: l.groupColumn,
       description: controller.state?.riders.every((r) => r.progressM == null) ??
               true
           // Rdzeń wprost o to prosi: bez trasy sortujemy po odległości ode
           // mnie, a to nie mówi, czy ktoś jest z przodu, czy z tyłu.
-          ? 'Bez policzonej trasy kolejność jest przybliżona — liczy się '
-              'odległość ode mnie, nie miejsce w kolumnie.'
-          : 'Od czoła kolumny.',
+          ? l.groupColumnApprox
+          : l.groupColumnFromFront,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -160,11 +161,11 @@ class _Uczestnicy extends StatelessWidget {
             Row(
               children: [
                 StatBlock(
-                  value: _odleglosc(state?.distanceToLastM),
-                  label: 'do ostatniego',
+                  value: _odleglosc(state?.distanceToLastM, l),
+                  label: l.groupToLast,
                 ),
                 const SizedBox(width: MotoSpace.xl),
-                StatBlock(value: last.name, label: 'zamyka kolumnę'),
+                StatBlock(value: last.name, label: l.groupLastRider),
               ],
             ),
           ],
@@ -204,14 +205,14 @@ class _Uczestnik extends StatelessWidget {
                 children: [
                   Text(rider.name, style: text.bodyLarge),
                   Text(
-                    _wiek(rider),
+                    _wiek(rider, AppLocalizations.of(context)),
                     style: text.bodySmall
                         ?.copyWith(color: scheme.onSurfaceVariant),
                   ),
                 ],
               ),
             ),
-            Text(_odleglosc(rider.distanceM), style: text.titleMedium),
+            Text(_odleglosc(rider.distanceM, AppLocalizations.of(context)), style: text.titleMedium),
             if (rider.batteryPct != null) ...[
               const SizedBox(width: MotoSpace.md),
               Icon(
@@ -230,10 +231,10 @@ class _Uczestnik extends StatelessWidget {
     );
   }
 
-  String _wiek(GroupRider rider) {
-    if (rider.stale) return 'ostatnio widziany ${_minuty(rider.ageS)} temu';
-    if (rider.ageS < 30) return 'teraz';
-    return '${_minuty(rider.ageS)} temu';
+  String _wiek(GroupRider rider, AppLocalizations l) {
+    if (rider.stale) return l.groupLastSeen(rider.ageS ~/ 60);
+    if (rider.ageS < 30) return l.groupNow;
+    return l.groupAgo(rider.ageS ~/ 60);
   }
 }
 
@@ -244,7 +245,7 @@ class _Alerty extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SectionCard(
-        title: 'Co się dzieje',
+        title: AppLocalizations.of(context).groupEvents,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
@@ -256,7 +257,7 @@ class _Alerty extends StatelessWidget {
                   GroupAlertKind.silent => StatusTone.warning,
                   GroupAlertKind.stopped => StatusTone.info,
                 },
-                message: PlStatusPhrases.groupAlert(alert.alert),
+                message: Phrases.of(context).status.groupAlert(alert.alert),
               ),
               const SizedBox(height: MotoSpace.sm),
             ],
@@ -279,10 +280,10 @@ class _Zaproszenie extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final link = invite.toUri().toString();
+    final l = AppLocalizations.of(context);
     return SectionCard(
-      title: 'Zaproszenie',
-      description: 'Kto ma ten link, ten jest w grupie — innej kontroli '
-          'dostępu nie ma i dlatego zaproszenie wygasa.',
+      title: l.groupInvite,
+      description: l.groupInviteDescription,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -309,26 +310,26 @@ class _Zaproszenie extends StatelessWidget {
           const SizedBox(height: MotoSpace.md),
           InfoRow(
             icon: Icons.schedule,
-            text: 'Ważne do ${_godzina(invite.expiresAt)}.',
+            text: l.groupValidUntil(_godzina(invite.expiresAt)),
           ),
           const SizedBox(height: MotoSpace.md),
           Row(
             children: [
               Expanded(
                 child: FilledButton.icon(
-                  onPressed: () => invites.share(invite),
+                  onPressed: () => invites.share(invite, subject: l.menuGroup),
                   icon: const Icon(Icons.ios_share),
-                  label: const Text('Wyślij link'),
+                  label: Text(l.groupSendLink),
                 ),
               ),
               const SizedBox(width: MotoSpace.sm),
               IconButton.filledTonal(
-                tooltip: 'Skopiuj link',
+                tooltip: l.groupCopyLink,
                 onPressed: () async {
                   await Clipboard.setData(ClipboardData(text: link));
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Link skopiowany.')),
+                      SnackBar(content: Text(l.groupLinkCopied)),
                     );
                   }
                 },
@@ -341,7 +342,7 @@ class _Zaproszenie extends StatelessWidget {
             OutlinedButton.icon(
               onPressed: onScan,
               icon: const Icon(Icons.qr_code_scanner),
-              label: const Text('Skanuj cudzy kod'),
+              label: Text(l.groupScan),
             ),
           ],
         ],
@@ -363,7 +364,7 @@ class _Ja extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SectionCard(
-        title: 'Ty w grupie',
+        title: AppLocalizations.of(context).groupMe,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
@@ -372,21 +373,19 @@ class _Ja extends StatelessWidget {
               initialValue: label,
               maxLength: 2,
               textCapitalization: TextCapitalization.characters,
-              decoration: const InputDecoration(
-                labelText: 'Etykieta',
+              decoration: InputDecoration(
+                labelText: AppLocalizations.of(context).groupLabel,
                 // Dwa znaki nie są kaprysem: tyle wozi pole `tid` OwnTracks,
                 // a klienci zapasowi mają widzieć to samo, co my.
-                helperText: 'Dwa znaki — tyle mieści się w znaczniku na mapie.',
+                helperText: AppLocalizations.of(context).groupLabelHelper,
               ),
               onChanged: onLabel,
             ),
             SwitchListTile(
               value: controller.spoken,
               onChanged: controller.setSpoken,
-              title: const Text('Mów o tym, co się dzieje'),
-              subtitle: const Text(
-                'Odpadnięcie i dłuższy postój czytane głosem, tak jak manewry.',
-              ),
+              title: Text(AppLocalizations.of(context).groupSpoken),
+              subtitle: Text(AppLocalizations.of(context).groupSpokenSubtitle),
               contentPadding: EdgeInsets.zero,
             ),
           ],
@@ -394,16 +393,10 @@ class _Ja extends StatelessWidget {
       );
 }
 
-String _odleglosc(double? m) {
+String _odleglosc(double? m, AppLocalizations l) {
   if (m == null) return '—';
   if (m < 1000) return '${(m / 100).round() * 100} m';
-  return '${(m / 1000).toStringAsFixed(1).replaceAll('.', ',')} km';
-}
-
-String _minuty(int seconds) {
-  final minutes = seconds ~/ 60;
-  if (minutes < 1) return 'chwilę';
-  return minutes == 1 ? 'minutę' : '$minutes min';
+  return '${(m / 1000).toStringAsFixed(1).replaceAll('.', l.decimalSeparator)} km';
 }
 
 String _godzina(DateTime utc) {

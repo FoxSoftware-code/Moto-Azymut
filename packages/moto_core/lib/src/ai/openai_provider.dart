@@ -41,6 +41,7 @@ class OpenAiCompatibleProvider implements AiProvider {
     this.apiKey,
     this.knownProfiles = const ['direct', 'backroads', 'curvy', 'curvy_hills', 'gravel'],
     this.knownCategories = const [],
+    this.language = 'polski',
   });
 
   /// Adres bazowy, np. `https://instancja/ai` albo `http://192.168.1.7:11434/v1`.
@@ -58,6 +59,12 @@ class OpenAiCompatibleProvider implements AiProvider {
   /// Kategorie POI, które ta instancja faktycznie ma (`/poi/categories`).
   /// Pusta lista = bez podpowiedzi; model poda swoje, a baza odsieje.
   final List<String> knownCategories;
+
+  /// Język opisu trasy — nazwa języka tak, jak rozumie ją model (`polski`,
+  /// `English`). Parametr, a nie tłumaczenie promptu: prompt jest
+  /// instrukcją dla modelu, nie tekstem interfejsu, i dobrze działa
+  /// w jednym brzmieniu niezależnie od tego, w czym model ma odpowiedzieć.
+  final String language;
 
   @override
   bool get isEnabled => true;
@@ -96,8 +103,9 @@ class OpenAiCompatibleProvider implements AiProvider {
   @override
   Future<String> describeRoute(RouteSummary summary) async {
     final content = await _chat(
-      system: 'Jesteś motocyklistą opisującym trasę koledze. Piszesz po '
-          'polsku, dwa–trzy zdania, bez marketingu i bez wykrzykników. '
+      system: 'Jesteś motocyklistą opisującym trasę koledze. Piszesz '
+          'w języku: $language. Dwa–trzy zdania, bez marketingu i bez '
+          'wykrzykników. '
           'Masz WYŁĄCZNIE dane policzonej trasy w JSON-ie. Nie dopisuj '
           'nazw miejsc, dróg ani atrakcji, których w nich nie ma — '
           'jeżeli czegoś nie wiesz, po prostu o tym nie pisz. '

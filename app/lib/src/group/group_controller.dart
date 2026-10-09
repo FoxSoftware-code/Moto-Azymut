@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:moto_core/moto_core.dart';
 
+import '../text/phrases.dart';
 import '../text/pl_phrases.dart';
 
 import '../navigation/navigation_controller.dart' show Speaker, SilentSpeaker;
@@ -31,6 +32,7 @@ class GroupController extends ChangeNotifier {
     required this.riderId,
     this.label,
     this.speaker = const SilentSpeaker(),
+    this.phrases = plPhrases,
     bool spoken = true,
     Stream<String>? departures,
     Stream<GroupLinkState>? status,
@@ -50,6 +52,10 @@ class GroupController extends ChangeNotifier {
   final String riderId;
   final String? label;
   final Speaker speaker;
+
+  /// Język alertów mówionych. Zmienne — przełączenie języka nie rozwiązuje
+  /// grupy.
+  Phrases phrases;
 
   /// Co ile przeliczamy stan bez nowych danych.
   ///
@@ -83,12 +89,15 @@ class GroupController extends ChangeNotifier {
   bool _spoken;
   bool get spoken => _spoken;
 
-  String? _error;
-  String? get error => _error;
+  /// Błąd jako przepis na zdanie — w języku, który obowiązuje przy rysowaniu.
+  String Function(Phrases)? _error;
+  String? get error => _error?.call(phrases);
 
   /// Zdanie o stanie połączenia albo `null`, gdy wszystko stoi.
-  String? _link;
-  String? get linkMessage => _link;
+  GroupLinkProblem? _link;
+  GroupLinkProblem? get linkProblem => _link;
+  String? get linkMessage =>
+      _link == null ? null : phrases.status.groupLink(_link!);
 
   bool get connected => transport.connected;
 
@@ -111,12 +120,12 @@ class GroupController extends ChangeNotifier {
     try {
       granted = await positions.ensurePermission();
     } on Object catch (e) {
-      _error = 'To urządzenie nie udostępnia pozycji ($e).';
+      _error = (p) => p.status.groupPositionUnavailable(e);
       notifyListeners();
       return false;
     }
     if (!granted) {
-      _error = 'Bez dostępu do lokalizacji koledzy nie zobaczą, gdzie jesteś.';
+      _error = (p) => p.status.groupPositionDenied;
       notifyListeners();
       return false;
     }
@@ -135,7 +144,7 @@ class GroupController extends ChangeNotifier {
     } on GroupTransportException catch (e) {
       // Nie kończymy sesji: transport ponawia w tle, a ekran pokazuje baner.
       // Punkty na mapie kolegów są warte więcej niż komunikat o zerwanej sieci.
-      _link = e.message;
+      _link = e.problem;
     }
 
     _positionSub = positions.positions().listen(_onPosition);
@@ -198,7 +207,7 @@ class GroupController extends ChangeNotifier {
   void _onStatus(GroupLinkState status) {
     final wasDown = !_wasConnected;
     _wasConnected = status.connected;
-    _link = status.message;
+    _link = status.problem;
     if (status.connected && wasDown) unawaited(_republish());
     notifyListeners();
   }
@@ -217,7 +226,7 @@ class GroupController extends ChangeNotifier {
     _state = state;
     for (final alert in state.alerts) {
       _alerts.insert(0, TimedGroupAlert(alert, now));
-      if (_spoken) unawaited(speaker.say(PlStatusPhrases.groupAlert(alert)));
+      if (_spoken) unawaited(speaker.say(phrases.status.groupAlert(alert)));
     }
     // Powtórzeń pilnuje GroupAlertDetector w rdzeniu - tutaj przycinamy
     // wyłącznie długość listy na ekranie.

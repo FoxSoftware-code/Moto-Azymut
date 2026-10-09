@@ -211,6 +211,24 @@ void main() {
       expect('${user['content']}', isNot(contains('zamki')));
     });
 
+    test('język opisu idzie parametrem do promptu systemowego', () async {
+      final transport = FakeTransport((_, __) => _completion('Curvy.'));
+      await OpenAiCompatibleProvider(
+        baseUrl: Uri.parse('https://instancja.test/ai'),
+        transport: transport,
+        language: 'English',
+      ).describeRoute(const RouteSummary(
+        distanceM: 100000,
+        durationS: 7200,
+        curvature: 0.8,
+        profileId: 'curvy',
+      ));
+
+      final sent = jsonDecode(transport.posts.single.$2) as Map<String, Object?>;
+      final system = (sent['messages'] as List).first as Map;
+      expect('${system['content']}', contains('English'));
+    });
+
     test('błąd dostawcy wraca komunikatem, nie kodem', () async {
       final transport = FakeTransport((_, __) => HttpReply(
           401, jsonEncode({'error': {'message': 'Invalid API key'}})));

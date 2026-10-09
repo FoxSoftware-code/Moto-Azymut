@@ -124,9 +124,9 @@ class MapStyle {
   /// o kolorach jest gorsza niż jej brak — użytkownik czyta z mapy, jak
   /// bardzo kręta jest droga, zanim tam pojedzie.
   static const curvyLegend = <CurvyBand>[
-    CurvyBand('krete-mocno', 'bardzo kręte', 0xFFD4145A),
-    CurvyBand('krete-srednio', 'kręte', 0xFFF26B0F),
-    CurvyBand('krete-lekko', 'lekko kręte', 0xFFF2B705),
+    CurvyBand('krete-mocno', CurvyLevel.high, 0xFFD4145A),
+    CurvyBand('krete-srednio', CurvyLevel.medium, 0xFFF26B0F),
+    CurvyBand('krete-lekko', CurvyLevel.low, 0xFFF2B705),
   ];
 
   /// Tło mapy w obu wariantach — kolor warstwy `tlo` ze stylu.
@@ -167,12 +167,17 @@ class MapStyle {
 
 /// Pasmo legendy „mapy krętości”.
 class CurvyBand {
-  const CurvyBand(this.layerId, this.label, this.color);
+  const CurvyBand(this.layerId, this.level, this.color);
 
   /// Identyfikator warstwy w [MapStyle.curvyStyleAsset].
   final String layerId;
-  final String label;
+
+  /// Stopień krętości — podpis w legendzie składa UI, w języku użytkownika.
+  final CurvyLevel level;
 
   /// ARGB, ten sam co `line-color` warstwy o [layerId].
   final int color;
 }
+
+/// Stopień krętości pasma legendy.
+enum CurvyLevel { high, medium, low }

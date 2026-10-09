@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:moto_core/moto_core.dart' as core;
+import 'package:moto_router/l10n/app_localizations.dart';
 
-import '../text/routing_text.dart';
+import '../text/phrases.dart';
 import '../ui/ui.dart';
 import 'planner_model.dart';
 import 'route_profile_chart.dart';
@@ -43,10 +44,17 @@ class PlannerSheet extends StatelessWidget {
     this.fuelRangeKm = 0,
     this.routePois = const [],
     this.onClearBlocks,
+    this.sidePanel = false,
   });
 
   final PlannerModel model;
   final ScrollController scroll;
+
+  /// Treść stoi w panelu bocznym układu poziomego, a nie w arkuszu.
+  /// Panel jest wąski, ale wolno mu rosnąć w dół (przewija się), więc
+  /// liczby i pigułki **zawijają się**, zamiast kurczyć do jednej linii
+  /// albo uciekać za krawędź w poziomej liście.
+  final bool sidePanel;
   final String attribution;
   final int hazardCount;
 
@@ -80,16 +88,17 @@ class PlannerSheet extends StatelessWidget {
   final List<core.Poi> routePois;
   final VoidCallback? onClearBlocks;
 
-  String? _darknessWarning(core.Route route) {
+  String? _darknessWarning(core.Route route, Phrases phrases) {
     if (route.points.isEmpty) return null;
-    return core.SolarClock.darknessWarning(
-      route.points.last,
-      DateTime.now(),
-      route.durationS,
-    );
+    final now = DateTime.now();
+    final end = route.points.last;
+    if (!core.SolarClock.arrivesAfterDark(end, now, route.durationS)) {
+      return null;
+    }
+    return phrases.messages.darkness(core.SolarClock.sunsetLocal(end, now));
   }
 
-  String? _fuelWarning(core.Route route) {
+  String? _fuelWarning(core.Route route, AppLocalizations l) {
     if (fuelRangeKm <= 0) return null;
     final fuels = routePois.where((p) => p.category == 'paliwo').toList();
     if (fuels.isEmpty) return null;
@@ -97,16 +106,17 @@ class PlannerSheet extends StatelessWidget {
     final last = core.lastFuelBefore(along, 0, fuelRangeKm * 1000);
     if (last != null) return null;
     if (route.distanceM <= fuelRangeKm * 1000) return null;
-    return 'Brak stacji w zasięgu baku (${fuelRangeKm.round()} km) — '
-        'tankuj wcześniej.';
+    return l.sheetNoFuelInRange(fuelRangeKm.round());
   }
 
   @override
   Widget build(BuildContext context) {
     final route = model.route;
     final scheme = Theme.of(context).colorScheme;
-    final darkness = route == null ? null : _darknessWarning(route);
-    final fuel = route == null ? null : _fuelWarning(route);
+    final l = AppLocalizations.of(context);
+    final phrases = Phrases.of(context);
+    final darkness = route == null ? null : _darknessWarning(route, phrases);
+    final fuel = route == null ? null : _fuelWarning(route, l);
 
     return SingleChildScrollView(
       controller: scroll,
@@ -122,6 +132,7 @@ class PlannerSheet extends StatelessWidget {
           children: [
             _Podsumowanie(
               model: model,
+              wrap: sidePanel,
               hazardCount: hazardCount,
               onTap: onOpenWaypoints,
               onRecalculate:
@@ -137,27 +148,26 @@ class PlannerSheet extends StatelessWidget {
               const SizedBox(height: MotoSpace.md),
               EmptyState(
                 icon: Icons.touch_app_outlined,
-                title: 'Dotknij mapy, by dodać punkty',
-                message: 'Albo zacznij od wyszukania celu, od swojej pozycji '
-                    'lub od pętli spod domu.',
+                title: l.sheetEmptyTitle,
+                message: l.sheetEmptyMessage,
                 actions: [
                   if (onSearch != null)
                     EmptyAction(
                       onPressed: onSearch!,
                       icon: Icons.search,
-                      label: 'Szukaj',
+                      label: l.actionSearch,
                     ),
                   if (onLocate != null)
                     EmptyAction(
                       onPressed: onLocate!,
                       icon: Icons.my_location,
-                      label: 'Moja pozycja',
+                      label: l.actionMyLocation,
                     ),
                   if (onLoop != null)
                     EmptyAction(
                       onPressed: onLoop!,
                       icon: Icons.loop,
-                      label: 'Pętla',
+                      label: l.actionLoop,
                     ),
                 ],
               ),
@@ -171,7 +181,7 @@ class PlannerSheet extends StatelessWidget {
                   minimumSize: const Size(0, MotoTouch.target),
                 ),
                 icon: const Icon(Icons.route),
-                label: const Text('Wyznacz trasę'),
+                label: Text(l.sheetCalculate),
               )
             else ...[
               FilledButton.icon(
@@ -180,7 +190,7 @@ class PlannerSheet extends StatelessWidget {
                   minimumSize: const Size(0, MotoTouch.target),
                 ),
                 icon: const Icon(Icons.navigation),
-                label: const Text('Jedź'),
+                label: Text(l.sheetRide),
               ),
               const SizedBox(height: MotoSpace.sm),
               Row(
@@ -189,7 +199,7 @@ class PlannerSheet extends StatelessWidget {
                     child: FilledButton.tonalIcon(
                       onPressed: onShare,
                       icon: const Icon(Icons.ios_share),
-                      label: const Text('Udostępnij'),
+                      label: Text(l.sheetShare),
                     ),
                   ),
                 ],
@@ -203,7 +213,7 @@ class PlannerSheet extends StatelessWidget {
               StatusBanner(
                 tone: StatusTone.error,
                 message: model.error!,
-                hint: _wskazowka(model.errorKind),
+                hint: _wskazowka(model.errorKind, l),
               ),
             ],
             if (coverageWarning != null) ...[
@@ -212,12 +222,13 @@ class PlannerSheet extends StatelessWidget {
                 tone: StatusTone.warning,
                 icon: Icons.wifi_off,
                 message: coverageWarning!,
-                actionLabel: onOpenRegions == null ? null : 'Regiony',
+                actionLabel: onOpenRegions == null ? null : l.sheetRegions,
                 onAction: onOpenRegions,
                 onDismiss: onDismissCoverage,
               ),
             ],
-            if (profileWarning(model.profile) case final warning?) ...[
+            if (phrases.messages.profileWarning(model.profile)
+                case final warning?) ...[
               const SizedBox(height: MotoSpace.md),
               StatusBanner(
                 tone: StatusTone.warning,
@@ -249,17 +260,16 @@ class PlannerSheet extends StatelessWidget {
               StatusBanner(
                 tone: StatusTone.info,
                 icon: Icons.block,
-                message:
-                    'Ominięte odcinki: ${model.blockedAreas.length}. '
-                    'Przelicz trasę po każdej blokadzie.',
-                actionLabel: onClearBlocks == null ? null : 'Wyczyść',
+                message: l.sheetBlockedAreas(model.blockedAreas.length),
+                actionLabel: onClearBlocks == null ? null : l.sheetClear,
                 onAction: onClearBlocks,
               ),
             ],
 
             if (model.waypoints.isNotEmpty) ...[
               const SizedBox(height: MotoSpace.md),
-              _PunktyWSkrocie(model: model, onTap: onOpenWaypoints),
+              _PunktyWSkrocie(
+                  model: model, onTap: onOpenWaypoints, wrap: sidePanel),
             ],
 
             if (route != null) ...[
@@ -270,6 +280,7 @@ class PlannerSheet extends StatelessWidget {
             if (model.loopVariants.length > 1 && onSelectVariant != null) ...[
               const SizedBox(height: MotoSpace.lg),
               WariantyPetli(
+                wrap: sidePanel,
                 variants: model.loopVariants,
                 selected: model.loopVariant,
                 onSelect: onSelectVariant!,
@@ -314,12 +325,12 @@ class PlannerSheet extends StatelessWidget {
 
   /// Co zrobić z błędem. Sam komunikat mówi, że się nie udało; wskazówka
   /// mówi, w co dotknąć.
-  static String? _wskazowka(core.RoutingErrorKind? kind) => switch (kind) {
-        core.RoutingErrorKind.pointOutOfBounds =>
-          'Przesuń punkt w obszar, dla którego instancja ma dane.',
-        core.RoutingErrorKind.pointNotFound =>
-          'Dotknij bliżej drogi — w tym miejscu nie ma nic przejezdnego.',
-        core.RoutingErrorKind.network => 'Sprawdź, czy instancja jest osiągalna.',
+  static String? _wskazowka(
+          core.RoutingErrorKind? kind, AppLocalizations l) =>
+      switch (kind) {
+        core.RoutingErrorKind.pointOutOfBounds => l.hintPointOutOfBounds,
+        core.RoutingErrorKind.pointNotFound => l.hintPointNotFound,
+        core.RoutingErrorKind.network => l.hintNetwork,
         _ => null,
       };
 }
@@ -334,10 +345,12 @@ class _Podsumowanie extends StatelessWidget {
     required this.onTap,
     this.onRecalculate,
     this.onOpenHazards,
+    this.wrap = false,
   });
 
   final PlannerModel model;
   final int hazardCount;
+  final bool wrap;
   final VoidCallback onTap;
   final VoidCallback? onRecalculate;
   final VoidCallback? onOpenHazards;
@@ -346,7 +359,12 @@ class _Podsumowanie extends StatelessWidget {
   Widget build(BuildContext context) {
     final route = model.route;
     final scheme = Theme.of(context).colorScheme;
-    return Padding(
+    final l = AppLocalizations.of(context);
+    // W panelu bocznym liczby idą do osobnej linii pod rzędem akcji: obok
+    // licznika punktów, odświeżenia i ostrzeżeń zostawało im ~100 dp
+    // i nawet pojedyncze „2 h 39 min” się nie mieściło.
+    final osobno = wrap && route != null;
+    final row = Padding(
       padding: const EdgeInsets.symmetric(vertical: MotoSpace.sm),
       child: Row(
         children: [
@@ -372,17 +390,19 @@ class _Podsumowanie extends StatelessWidget {
                         alignment: Alignment.centerLeft,
                         children: [...previous, if (current != null) current],
                       ),
-                      child: route == null
-                          ? Text(
-                              'Brak trasy',
-                              key: const ValueKey('brak'),
-                              style: Theme.of(context).textTheme.bodyMedium,
-                            )
-                          : PodsumowanieTrasy(
-                              key: ValueKey(route),
-                              route: route,
-                              loop: model.isLoop,
-                            ),
+                      child: switch ((route, osobno)) {
+                        (_, true) => const SizedBox.shrink(),
+                        (null, _) => Text(
+                            l.sheetNoRoute,
+                            key: const ValueKey('brak'),
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                        (final route?, _) => PodsumowanieTrasy(
+                            key: ValueKey(route),
+                            route: route,
+                            loop: model.isLoop,
+                          ),
+                      },
                     ),
                   ),
                   Icon(Icons.expand_more,
@@ -394,7 +414,7 @@ class _Podsumowanie extends StatelessWidget {
           if (onRecalculate != null)
             IconButton(
               onPressed: onRecalculate,
-              tooltip: 'Przelicz',
+              tooltip: l.sheetRecalculate,
               icon: const Icon(Icons.refresh),
             ),
           if (hazardCount > 0 && onOpenHazards != null)
@@ -422,73 +442,106 @@ class _Podsumowanie extends StatelessWidget {
         ],
       ),
     );
+    if (!osobno) return row;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        row,
+        InkWell(
+          onTap: onTap,
+          borderRadius: MotoRadius.md,
+          child: PodsumowanieTrasy(
+            key: ValueKey(route),
+            route: route,
+            loop: model.isLoop,
+            wrap: true,
+          ),
+        ),
+      ],
+    );
   }
 }
 
 /// Dystans, czas i udział zakrętów.
 class PodsumowanieTrasy extends StatelessWidget {
-  const PodsumowanieTrasy({super.key, required this.route, this.loop = false});
+  const PodsumowanieTrasy({
+    super.key,
+    required this.route,
+    this.loop = false,
+    this.wrap = false,
+  });
 
   final core.Route route;
   final bool loop;
 
+  /// W panelu bocznym liczby zawijają się w drugą linię zamiast zmniejszać.
+  final bool wrap;
+
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     final km = (route.distanceM / 1000).toStringAsFixed(1);
     final h = route.durationS ~/ 3600;
     final min = (route.durationS % 3600) ~/ 60;
     // Trzy liczby z ikonami nie mieszczą się w karcie na wąskim telefonie
     // (a przy powiększonej czcionce systemowej tym bardziej). Wolę odrobinę
     // mniejszy tekst niż żółto-czarną tapetę i uciętą wartość.
+    final stats = <Widget>[
+      Tooltip(
+        message: l.statDistance,
+        child: StatInline(icon: Icons.straighten, value: '$km km'),
+      ),
+      Tooltip(
+        message: l.statDuration,
+        child: StatInline(
+          icon: Icons.schedule,
+          value: h > 0 ? '$h h $min min' : '$min min',
+        ),
+      ),
+      // Krętość pokazujemy odwróconą, bo „0.62” nic nie mówi,
+      // a „38% zakrętów” już tak. Przy pętli w ogóle jej nie pokazujemy:
+      // start pokrywa się z metą, więc iloraz „linia prosta / droga”
+      // degeneruje się do zera i każda pętla wychodzi „100% zakrętów”.
+      if (!loop)
+        Tooltip(
+          message: l.statCurves,
+          child: StatInline(
+            icon: Icons.turn_sharp_right,
+            value: '${((1 - route.curvatureRatio) * 100).round()}%',
+          ),
+        ),
+      // Przewyższenia bywają nieznane: instancja bez danych
+      // wysokościowych ich nie liczy, a trasa z telefonu potrzebuje
+      // pobranego rastra. `null` znika z paska — zero udawałoby
+      // płaską trasę.
+      if (route.ascendM != null)
+        Tooltip(
+          message: l.statAscent,
+          child: StatInline(
+            icon: Icons.trending_up,
+            value: '${route.ascendM!.round()} m',
+          ),
+        ),
+    ];
+    const loopIcon = Icon(Icons.loop, size: 18);
+
+    if (wrap) {
+      return Wrap(
+        spacing: MotoSpace.md,
+        runSpacing: MotoSpace.xs,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [if (loop) loopIcon, ...stats],
+      );
+    }
     return FittedBox(
       fit: BoxFit.scaleDown,
       alignment: Alignment.centerLeft,
       child: Row(
         children: [
-          if (loop)
-            const Padding(
-              padding: EdgeInsets.only(right: MotoSpace.sm),
-              child: Icon(Icons.loop, size: 18),
-            ),
-          Tooltip(
-            message: 'Dystans',
-            child: StatInline(icon: Icons.straighten, value: '$km km'),
-          ),
-          const SizedBox(width: MotoSpace.md),
-          Tooltip(
-            message: 'Czas jazdy',
-            child: StatInline(
-              icon: Icons.schedule,
-              value: h > 0 ? '$h h $min min' : '$min min',
-            ),
-          ),
-          // Krętość pokazujemy odwróconą, bo „0.62” nic nie mówi,
-          // a „38% zakrętów” już tak. Przy pętli w ogóle jej nie pokazujemy:
-          // start pokrywa się z metą, więc iloraz „linia prosta / droga”
-          // degeneruje się do zera i każda pętla wychodzi „100% zakrętów”.
-          if (!loop) ...[
-            const SizedBox(width: MotoSpace.md),
-            Tooltip(
-              message: 'Udział zakrętów',
-              child: StatInline(
-                icon: Icons.turn_sharp_right,
-                value: '${((1 - route.curvatureRatio) * 100).round()}%',
-              ),
-            ),
-          ],
-          // Przewyższenia bywają nieznane: instancja bez danych
-          // wysokościowych ich nie liczy, a trasa z telefonu potrzebuje
-          // pobranego rastra. `null` znika z paska — zero udawałoby
-          // płaską trasę.
-          if (route.ascendM != null) ...[
-            const SizedBox(width: MotoSpace.md),
-            Tooltip(
-              message: 'Przewyższenie',
-              child: StatInline(
-                icon: Icons.trending_up,
-                value: '${route.ascendM!.round()} m',
-              ),
-            ),
+          if (loop) ...[loopIcon, const SizedBox(width: MotoSpace.sm)],
+          for (final (i, stat) in stats.indexed) ...[
+            if (i > 0) const SizedBox(width: MotoSpace.md),
+            stat,
           ],
         ],
       ),
@@ -501,14 +554,40 @@ class PodsumowanieTrasy extends StatelessWidget {
 /// Kolejność przejazdu jest tu widoczna od razu; dotknięcie otwiera arkusz,
 /// w którym da się ją zmienić i skasować punkt.
 class _PunktyWSkrocie extends StatelessWidget {
-  const _PunktyWSkrocie({required this.model, required this.onTap});
+  const _PunktyWSkrocie({
+    required this.model,
+    required this.onTap,
+    this.wrap = false,
+  });
 
   final PlannerModel model;
   final VoidCallback onTap;
+  final bool wrap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    Widget chip(int i) => ActionChip(
+          onPressed: onTap,
+          visualDensity: VisualDensity.compact,
+          avatar: CircleAvatar(
+            backgroundColor: scheme.secondaryContainer,
+            child:
+                Text('${i + 1}', style: Theme.of(context).textTheme.labelSmall),
+          ),
+          label: Text(Phrases.of(context)
+              .messages
+              .waypointLabel(model.waypoints[i], i + 1)),
+        );
+    // W panelu bocznym wszystkie punkty naraz: przewijana w bok lista
+    // w wąskim panelu pokazywała półtora punktu z ośmiu.
+    if (wrap) {
+      return Wrap(
+        spacing: MotoSpace.xs,
+        runSpacing: MotoSpace.xs,
+        children: [for (var i = 0; i < model.waypoints.length; i++) chip(i)],
+      );
+    }
     return SizedBox(
       height: 34,
       child: ListView.separated(
@@ -518,19 +597,7 @@ class _PunktyWSkrocie extends StatelessWidget {
           padding: EdgeInsets.symmetric(horizontal: MotoSpace.xs),
           child: Icon(Icons.arrow_right_alt, size: 16),
         ),
-        itemBuilder: (context, i) {
-          final w = model.waypoints[i];
-          return ActionChip(
-            onPressed: onTap,
-            visualDensity: VisualDensity.compact,
-            avatar: CircleAvatar(
-              backgroundColor: scheme.secondaryContainer,
-              child: Text('${i + 1}',
-                  style: Theme.of(context).textTheme.labelSmall),
-            ),
-            label: Text(core.waypointDisplayLabel(w, i + 1)),
-          );
-        },
+        itemBuilder: (context, i) => chip(i),
       ),
     );
   }
@@ -547,68 +614,84 @@ class WariantyPetli extends StatelessWidget {
     required this.variants,
     required this.selected,
     required this.onSelect,
+    this.wrap = false,
   });
 
   final List<core.LoopCandidate> variants;
   final int selected;
   final ValueChanged<int> onSelect;
 
+  /// W panelu bocznym warianty jeden pod drugim, każdy w całości.
+  final bool wrap;
+
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Warianty pętli', style: Theme.of(context).textTheme.titleSmall),
+        Text(l.sheetLoopVariants,
+            style: Theme.of(context).textTheme.titleSmall),
         const SizedBox(height: MotoSpace.sm),
-        SizedBox(
-          height: 40,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: variants.length,
-            separatorBuilder: (_, __) => const SizedBox(width: MotoSpace.sm),
-            itemBuilder: (context, i) => ChoiceChip(
-              selected: i == selected,
-              onSelected: (_) => onSelect(i),
-              // Wariant ponad progiem powtórek nosi ostrzeżenie zamiast
-              // strzałki: jest na liście tylko dlatego, że nie było nic
-              // lepszego, i nie ma udawać zwykłej propozycji.
-              avatar: variants[i].overRepeatLimit
-                  ? Icon(Icons.warning_amber,
-                      size: 18, color: Theme.of(context).colorScheme.error)
-                  : (i == selected
-                      ? null
-                      : const Icon(Icons.turn_sharp_right, size: 18)),
-              label: Text(_label(variants[i])),
-              tooltip: _details(variants[i]),
+        if (wrap)
+          Wrap(
+            spacing: MotoSpace.sm,
+            runSpacing: MotoSpace.xs,
+            children: [
+              for (var i = 0; i < variants.length; i++) _chip(context, i, l),
+            ],
+          )
+        else
+          SizedBox(
+            height: 40,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: variants.length,
+              separatorBuilder: (_, __) =>
+                  const SizedBox(width: MotoSpace.sm),
+              itemBuilder: (context, i) => _chip(context, i, l),
             ),
           ),
-        ),
       ],
     );
   }
+
+  Widget _chip(BuildContext context, int i, AppLocalizations l) => ChoiceChip(
+        selected: i == selected,
+        onSelected: (_) => onSelect(i),
+        // Wariant ponad progiem powtórek nosi ostrzeżenie zamiast
+        // strzałki: jest na liście tylko dlatego, że nie było nic
+        // lepszego, i nie ma udawać zwykłej propozycji.
+        avatar: variants[i].overRepeatLimit
+            ? Icon(Icons.warning_amber,
+                size: 18, color: Theme.of(context).colorScheme.error)
+            : (i == selected
+                ? null
+                : const Icon(Icons.turn_sharp_right, size: 18)),
+        label: Text(_label(variants[i], l)),
+        tooltip: _details(variants[i], l),
+      );
 
   /// Na pigułce dystans i udział powtórzonych odcinków — to one różnicują
   /// pętle. Krętości tu **nie ma** i nie może być: liczy się ją jako
   /// „linia prosta / długość”, a przy pętli start pokrywa się z metą, więc
   /// każdy wariant wychodzi „100% zakrętów”.
-  String _label(core.LoopCandidate c) {
+  String _label(core.LoopCandidate c, AppLocalizations l) {
     final km = (c.route.distanceM / 1000).round();
     final repeats = (c.score.repeatShare * 100).round();
-    return repeats == 0
-        ? '$km km'
-        : '$km km · $repeats% tymi samymi drogami';
+    return repeats == 0 ? '$km km' : l.loopVariantRepeats(km, repeats);
   }
 
-  String _details(core.LoopCandidate c) {
+  String _details(core.LoopCandidate c, AppLocalizations l) {
     final major = (c.score.majorRoadShare * 100).round();
     // Pętla przez miejscowości opisuje się nazwami wsi, pętla przez
     // korytarze — nazwami dróg. Jedno albo drugie, nigdy oba naraz.
     final names = [...c.placeNames, ...c.corridorNames].take(2).join(', ');
     return [
-      'ocena ${(c.score.total * 100).round()}/100',
-      'drogi główne $major%',
-      if (names.isNotEmpty) 'przez $names',
-      if (c.overRepeatLimit) 'dużo powtórek tej samej drogi',
+      l.loopVariantScore((c.score.total * 100).round()),
+      l.loopVariantMajorRoads(major),
+      if (names.isNotEmpty) l.loopVariantVia(names),
+      if (c.overRepeatLimit) l.loopVariantManyRepeats,
     ].join(' · ');
   }
 }
@@ -629,7 +712,8 @@ class _WariantyTrasy extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Warianty trasy', style: Theme.of(context).textTheme.titleSmall),
+        Text(AppLocalizations.of(context).sheetRouteVariants,
+            style: Theme.of(context).textTheme.titleSmall),
         const SizedBox(height: MotoSpace.sm),
         SizedBox(
           height: 40,
@@ -677,6 +761,7 @@ class OpisOdAi extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
+    final l = AppLocalizations.of(context);
     return SectionCard(
       padding: const EdgeInsets.fromLTRB(
           MotoSpace.md, MotoSpace.sm, MotoSpace.sm, MotoSpace.md),
@@ -689,12 +774,12 @@ class OpisOdAi extends StatelessWidget {
               Icon(Icons.auto_awesome, size: 18, color: scheme.primary),
               const SizedBox(width: MotoSpace.sm),
               Expanded(
-                child: Text('Trasa ułożona ze zdania', style: text.titleSmall),
+                child: Text(l.aiRouteTitle, style: text.titleSmall),
               ),
               if (onClose != null)
                 IconButton(
                   icon: const Icon(Icons.close, size: 18),
-                  tooltip: 'Zamknij',
+                  tooltip: l.actionClose,
                   onPressed: onClose,
                 ),
             ],
@@ -704,7 +789,7 @@ class OpisOdAi extends StatelessWidget {
           if (stops.isNotEmpty) ...[
             const SizedBox(height: MotoSpace.xs),
             Text(
-              'Przez: ${stops.map((s) => s.label).join(' → ')}',
+              l.aiRouteVia(stops.map((s) => s.label).join(' → ')),
               style: text.bodySmall,
             ),
           ],
@@ -731,7 +816,8 @@ class ZrodloTrasy extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final zdania = _zdania();
+    final zdania = _zdania(
+        AppLocalizations.of(context), Phrases.of(context).messages);
     if (zdania.isEmpty) return const SizedBox.shrink();
 
     final theme = Theme.of(context);
@@ -760,26 +846,25 @@ class ZrodloTrasy extends StatelessWidget {
     );
   }
 
-  List<String> _zdania() {
+  List<String> _zdania(AppLocalizations l, MessagePhrases messages) {
     final out = <String>[];
 
     // Notatka o okolicznościach idzie pierwsza: „instancja nieosiągalna”
     // tłumaczy, dlaczego w ogóle czytamy resztę.
     final note = source.note;
-    if (note != null) out.add(routeNote(note));
+    if (note != null) out.add(messages.routeNote(note));
 
     if (source.offline) {
       if (source.usedCorridors) {
-        out.add('Policzone na telefonie; zakręty z bazy korytarzy '
-            '(przez: ${source.corridorNames.take(3).join(', ')}).');
+        out.add(l.sourcePhoneWithCorridors(
+            source.corridorNames.take(3).join(', ')));
       } else {
         // Brak korytarzy to nie drobiazg: bez nich silnik nie ma czym
         // premiować zakrętów i trasa wychodzi wyraźnie prostsza.
-        out.add('Policzone na telefonie, bez bazy korytarzy — trasa jest '
-            'prostsza niż ta z instancji.');
+        out.add(l.sourcePhoneWithoutCorridors);
       }
       if (source.degradedFrom != null) {
-        out.add('Offline nie zna nachyleń — użyto profilu „Maksimum zakrętów”.');
+        out.add(l.sourceDegradedProfile(messages.profileLabel('curvy')));
       }
     }
     return out;

@@ -9,14 +9,23 @@ import 'package:typed_data/typed_data.dart' show Uint8Buffer;
 
 /// Stan połączenia z brokerem, tak jak go ma pokazać ekran.
 class GroupLinkState {
-  const GroupLinkState(this.connected, this.message);
+  const GroupLinkState(this.connected, this.problem);
 
   final bool connected;
 
-  /// Zdanie po polsku albo `null`, gdy nie ma o czym mówić. Komunikat układa
-  /// warstwa, która zna przyczynę — ekran ma go pokazać, a nie tłumaczyć
-  /// wyjątków biblioteki na polski drugi raz.
-  final String? message;
+  /// Co jest nie tak z połączeniem albo `null`, gdy nie ma o czym mówić.
+  /// Przyczynę zna ta warstwa, zdanie składa `text/` — ekran ma pokazać
+  /// powód, a nie tłumaczyć wyjątków biblioteki.
+  final GroupLinkProblem? problem;
+}
+
+/// Powód, dla którego grupa nie widzi naszej pozycji.
+enum GroupLinkProblem {
+  /// Połączenie było i zerwało się — biblioteka ponawia sama.
+  disconnected,
+
+  /// Nie udało się połączyć z brokerem.
+  unreachable,
 }
 
 /// Jazda w grupie po MQTT nad WebSocketem.
@@ -90,8 +99,10 @@ class MqttGroupTransport implements GroupTransport {
     client.autoReconnect = true;
     client.resubscribeOnAutoReconnect = true;
     client.onConnected = () => _report(true, null);
-    client.onDisconnected = () => _report(false, _rozlaczono);
-    client.onAutoReconnect = () => _report(false, _rozlaczono);
+    client.onDisconnected =
+        () => _report(false, GroupLinkProblem.disconnected);
+    client.onAutoReconnect =
+        () => _report(false, GroupLinkProblem.disconnected);
     client.onAutoReconnected = () => _report(true, null);
 
     // Sesja czysta, bo broker stoi z `persistence false` - sesja trwała nie
@@ -118,8 +129,8 @@ class MqttGroupTransport implements GroupTransport {
     } on Object catch (e) {
       // Brak zasięgu przy dołączaniu nie kończy sesji: `autoReconnect` chodzi
       // dalej, a ekran mówi wprost, że inni nas na razie nie widzą.
-      _report(false, _brakPolaczenia);
-      throw GroupTransportException(_brakPolaczenia, e);
+      _report(false, GroupLinkProblem.unreachable);
+      throw GroupTransportException(GroupLinkProblem.unreachable, e);
     }
 
     client.subscribe(topicFilter, MqttQos.atMostOnce);
@@ -186,28 +197,23 @@ class MqttGroupTransport implements GroupTransport {
     }
   }
 
-  void _report(bool up, String? message) {
-    if (!_status.isClosed) _status.add(GroupLinkState(up, message));
+  void _report(bool up, GroupLinkProblem? problem) {
+    if (!_status.isClosed) _status.add(GroupLinkState(up, problem));
   }
 
   static Uint8Buffer _bytes(String payload) =>
       Uint8Buffer()..addAll(utf8.encode(payload));
-
-  static const _rozlaczono =
-      'Brak połączenia z grupą — inni nie widzą twojej pozycji.';
-  static const _brakPolaczenia =
-      'Nie udało się połączyć z brokerem grupy. Próbuję dalej.';
 }
 
-/// Awaria po stronie brokera, przetłumaczona na zdanie dla człowieka.
+/// Awaria po stronie brokera, z powodem do pokazania.
 class GroupTransportException implements Exception {
-  const GroupTransportException(this.message, [this.cause]);
+  const GroupTransportException(this.problem, [this.cause]);
 
-  final String message;
+  final GroupLinkProblem problem;
   final Object? cause;
 
   @override
-  String toString() => message;
+  String toString() => 'GroupTransportException: ${problem.name} ($cause)';
 }
 
 /// Adres dla `mqtt_client` — bez portu, bo ten idzie osobnym argumentem

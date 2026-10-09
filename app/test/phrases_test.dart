@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart' as core;
 import 'package:moto_router/src/text/pl_phrases.dart';
-import 'package:moto_router/src/text/routing_text.dart';
 
 core.Instruction _i({
   required int sign,
@@ -120,11 +119,11 @@ void main() {
     });
   });
 
-  group('routingMessage', () {
+  group('PlMessagePhrases.routing', () {
     test('numer punktu przeżywa drogę z rdzenia do zdania', () {
       // `point_index` jest liczony od zera, a użytkownik liczy od jedynki.
-      expect(routingMessage(const core.PointOutOfRegion(1)), contains('Punkt 2'));
-      expect(routingMessage(const core.PointOffRoad(0)), contains('Punkt 1'));
+      expect(const PlMessagePhrases().routing(const core.PointOutOfRegion(1)), contains('Punkt 2'));
+      expect(const PlMessagePhrases().routing(const core.PointOffRoad(0)), contains('Punkt 1'));
     });
 
     test('brak numeru punktu daje zdanie bez numeru, a nie „Punkt null”', () {
@@ -134,7 +133,7 @@ void main() {
         const core.PointOutOfRegion(),
         const core.PointOffRoad(),
       ]) {
-        final text = routingMessage(reason);
+        final text = const PlMessagePhrases().routing(reason);
         expect(text, isNot(contains('null')));
         expect(text, isNot(matches(RegExp(r'\d'))));
         expect(text, endsWith('.'));
@@ -142,9 +141,9 @@ void main() {
     });
 
     test('treść od silnika przechodzi nietknięta', () {
-      expect(routingMessage(const core.EngineRejected('coś nowego')),
+      expect(const PlMessagePhrases().routing(const core.EngineRejected('coś nowego')),
           contains('coś nowego'));
-      expect(routingMessage(const core.EngineRejected()), isNot(contains('null')));
+      expect(const PlMessagePhrases().routing(const core.EngineRejected()), isNot(contains('null')));
     });
   });
 }

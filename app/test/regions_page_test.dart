@@ -8,6 +8,7 @@ import 'package:moto_core/moto_core.dart' as core;
 import 'package:moto_router/src/data/region_store.dart';
 import 'package:moto_router/src/data/regions_client.dart';
 import 'package:moto_router/src/settings/regions_page.dart';
+import 'l10n_helpers.dart';
 
 class _Downloader implements FileDownloader {
   /// Zwalniany ręcznie, żeby dało się obejrzeć ekran w trakcie pobierania.
@@ -93,6 +94,9 @@ void main() {
     bool withGraph = false,
   }) =>
       MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
         home: RegionsPage(
           store: store,
           available: [_listing(withGraph: withGraph)],
@@ -113,7 +117,7 @@ void main() {
     // runAsync, bo download dotyka prawdziwego dysku - w strefie FakeAsync
     // to Future nigdy by sie nie domknelo i test wisialby bez konca.
     await tester.runAsync(() => store.download(_listing(withGraph: true)));
-    expect(store.hasOfflineRouting, isTrue, reason: store.error);
+    expect(store.hasOfflineRouting, isTrue, reason: '${store.error?.kind} ${store.error?.detail}');
     await tester.pumpWidget(page(withGraph: true));
 
     // Teraz trasy policzą się bez zasięgu - ale są INNE niż te z instancji,
@@ -214,6 +218,9 @@ void main() {
 
   testWidgets('instancja bez regionów mówi to wprost', (tester) async {
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: RegionsPage(
         store: store,
         available: const [],

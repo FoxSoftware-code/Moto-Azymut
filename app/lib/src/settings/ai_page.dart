@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:moto_router/l10n/app_localizations.dart';
 
 import '../ui/ui.dart';
 
@@ -95,10 +96,10 @@ class _AiPageState extends State<AiPage> {
   @override
   Widget build(BuildContext context) {
     final endpoint = _current.baseUrl ?? widget.instanceEndpoint;
+    final l = AppLocalizations.of(context);
     return SettingsScaffold(
-      title: 'Planowanie zdaniem',
-      subtitle: 'Model układa zamówienie i opis. Trasę liczy silnik, '
-          'a współrzędne biorą się z bazy instancji.',
+      title: l.aiSettingsTitle,
+      subtitle: l.aiPageSubtitle,
       children: [
         SectionCard(
           padding: const EdgeInsets.fromLTRB(
@@ -108,17 +109,15 @@ class _AiPageState extends State<AiPage> {
             onChanged: endpoint == null
                 ? null
                 : (on) => _push(_current.copyWith(enabled: on)),
-            title: const Text('Włącz warstwę AI'),
-            subtitle: Text(endpoint == null
-                ? 'Podaj adres endpointu — bez niego nie ma czego włączać.'
-                : 'Wyłączona domyślnie. Nic nie wychodzi z telefonu, '
-                    'dopóki jej nie włączysz.'),
+            title: Text(l.aiEnable),
+            subtitle: Text(
+                endpoint == null ? l.aiEnableNoEndpoint : l.aiEnableHint),
             contentPadding: EdgeInsets.zero,
           ),
         ),
         const _Explainer(),
         SectionCard(
-          title: 'Dokąd wysyłać',
+          title: l.aiWhereTitle,
           child: Column(children: [
           TextField(
             controller: _url,
@@ -126,22 +125,22 @@ class _AiPageState extends State<AiPage> {
             onTapOutside: (_) => _saveUrl(),
             keyboardType: TextInputType.url,
             decoration: InputDecoration(
-              labelText: 'Adres endpointu (zgodny z OpenAI)',
+              labelText: l.aiEndpointLabel,
               hintText: widget.instanceEndpoint?.toString() ??
                   'http://192.168.1.7:11434/v1',
               helperText: widget.instanceEndpoint == null
-                  ? 'Ta instancja nie wystawia własnego proxy AI.'
-                  : 'Puste = proxy instancji '
-                      '„${widget.instanceName ?? 'tej instancji'}”.',
+                  ? l.aiEndpointNoProxy
+                  : l.aiEndpointProxy(
+                      widget.instanceName ?? l.aiThisInstance),
             ),
           ),
           const SizedBox(height: MotoSpace.lg),
           TextField(
             controller: _model,
             onChanged: (v) => _push(_current.copyWith(model: v.trim())),
-            decoration: const InputDecoration(
-              labelText: 'Model',
-              hintText: 'np. llama3.1 albo gpt-4o-mini',
+            decoration: InputDecoration(
+              labelText: l.aiModel,
+              hintText: l.aiModelHint,
             ),
           ),
           const SizedBox(height: MotoSpace.lg),
@@ -150,12 +149,11 @@ class _AiPageState extends State<AiPage> {
             obscureText: !_showKey,
             onChanged: (v) => _push(_current.copyWith(apiKey: v.trim())),
             decoration: InputDecoration(
-              labelText: 'Klucz API (opcjonalny)',
-              helperText: 'Własny Ollama w sieci domowej i proxy instancji '
-                  'klucza nie potrzebują.',
+              labelText: l.aiKey,
+              helperText: l.aiKeyHelper,
               suffixIcon: IconButton(
                 icon: Icon(_showKey ? Icons.visibility_off : Icons.visibility),
-                tooltip: _showKey ? 'Ukryj klucz' : 'Pokaż klucz',
+                tooltip: _showKey ? l.aiKeyHide : l.aiKeyShow,
                 onPressed: () => setState(() => _showKey = !_showKey),
               ),
             ),
@@ -174,21 +172,18 @@ class _Explainer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     return SectionCard(
-      title: 'Co wychodzi z telefonu',
+      title: l.aiSentTitle,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('• twoje zdanie („kręta pętla 200 km z Kielc”),\n'
-              '• liczby policzonej trasy: dystans, czas, krętość, nazwy '
-              'przystanków.'),
+          Text(l.aiSentBody),
           const SizedBox(height: MotoSpace.md),
-          Text('Czego model nie robi',
+          Text(l.aiNotDoneTitle,
               style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: MotoSpace.xs),
-          const Text('• nie podaje współrzędnych — biorą się z bazy '
-              'OpenStreetMap tej instancji,\n'
-              '• nie opisuje trasy, której nie policzył silnik.'),
+          Text(l.aiNotDoneBody),
         ],
       ),
     );

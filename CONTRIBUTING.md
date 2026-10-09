@@ -4,13 +4,15 @@ Projekt jest we wczesnej fazie. Najbardziej brakuje nie kodu, tylko
 **kalibracji na realnych trasach** — profil, który świetnie działa
 w Bieszczadach, w Kaszubach potrafi wozić po polnych drogach.
 
-## Czego najbardziej potrzeba (faza 0–1)
+## Czego najbardziej potrzeba
 
 | Rzecz | Co konkretnie zrobić |
 |---|---|
 | Kalibracja profili | Przejechać trasę z profilu, opisać co poszło nie tak (patrz niżej) |
-| Tłumaczenia | Na razie tylko PL. Po fazie 1 dochodzą pliki ARB |
+| Tłumaczenia | Są PL i EN. Angielski napisał nie-native — korekta mile widziana. Nowy język: patrz „Dodanie języka” niżej |
+| Kalibracja pętli | `k` zmierzone tylko na świętokrzyskim. Powtórka na grafie z górami albo z północą: `packages/moto_core/tool/calibrate_loop.dart` (opis w nagłówku pliku) |
 | Testy na iOS | Kod jest, buduje się w CI, ale **nikt nie przejechał na tym trasy**. Potrzebne: otwarcie linku `motorouter://` z Wiadomości, skaner QR w słońcu, pozycja przy zgaszonym ekranie |
+| Testy na nawigacjach motocyklowych | Układ poziomy (faza 8) jest sprawdzony tylko w testach widgetowych. Potrzebne: urządzenie z Androidem 800×480 albo pasek 1280×480 — czytelność panelu w słońcu, trafianie przycisków w rękawicy, „Wygląd” → „Poziomo” po restarcie |
 | Testy jazdy w grupie | Dwa telefony naraz: kolejność kolumny, alert „odpadł" po oddaleniu, powrót po tunelu, zużycie baterii na 200 km |
 | Regiony poza PL | Sprawdzić, czy `build-data.sh REGION=europe/czech-republic` przechodzi |
 
@@ -45,6 +47,25 @@ Zasady, które ułatwiają review:
 - `multiply_by: 0` to zakaz twardy. Używaj świadomie — potrafi wyciąć
   jedyny most na rzece i zrobić z trasy 200 km objazdu;
 - każdy profil ma `_comment` po polsku, jednym zdaniem, dla kogo jest.
+
+## Dodanie języka
+
+Tekst żyje w dwóch miejscach (powód: `ARCHITECTURE.md` → „Dwie warstwy
+tekstu”):
+
+1. `app/lib/l10n/app_<kod>.arb` — kopia `app_en.arb` z przetłumaczonymi
+   wartościami. Klucze i placeholdery (`{km}`, `{count, plural, …}`) muszą
+   zostać te same.
+2. `app/lib/src/text/<kod>_phrases.dart` — cztery klasy (`ManeuverPhrases`,
+   `HazardPhrases`, `StatusPhrases`, `MessagePhrases`) i stała z ich
+   kompletem, na wzór `en_phrases.dart`. Tu jest mowa nawigacji: krótko, tak
+   jak mówi człowiek przy 90 km/h, z odmianą, jakiej wymaga język.
+3. Wpis w `phrasesFor` i `supportedLocales` (`app/lib/src/text/phrases.dart`).
+4. Kod języka w `CFBundleLocalizations` (`app/ios/Runner/Info.plist`).
+
+Potem `fvm flutter test test/l10n_test.dart` — sprawdza, czy ARB ma komplet
+kluczy i te same placeholdery. Kompilator sam wyłapie brakujące zdanie
+w klasach `*Phrases`, bo `switch` po typach rdzenia jest wyczerpujący.
 
 ## Pipeline danych
 

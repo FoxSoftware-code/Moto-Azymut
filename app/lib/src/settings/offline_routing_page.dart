@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:moto_core/moto_core.dart';
+import 'package:moto_router/l10n/app_localizations.dart';
 
+import '../text/phrases.dart';
 import '../ui/ui.dart';
 
 /// Ustawienia routingu bez zasięgu.
@@ -47,37 +49,36 @@ class OfflineRoutingPage extends StatefulWidget {
 class _OfflineRoutingPageState extends State<OfflineRoutingPage> {
   bool get _ready => widget.hasEngine && widget.regionsWithGraph.isNotEmpty;
 
-  ({StatusTone tone, String message}) get _stan {
+  ({StatusTone tone, String message}) _stan(AppLocalizations l) {
     // Dwie różne przyczyny „nie policzy”, dwa różne zdania: brak silnika to
     // sprawa wersji aplikacji, brak grafu to jedno pobranie.
     return switch ((widget.hasEngine, widget.regionsWithGraph.isEmpty)) {
       (false, _) => (
           tone: StatusTone.error,
-          message: 'Ta wersja aplikacji nie ma silnika routingu na telefonie. '
-              'Trasy liczy wyłącznie instancja.',
+          message: l.offlineNoEngine,
         ),
       (true, true) => (
           tone: StatusTone.info,
-          message: 'Żaden pobrany region nie ma pliku routingu. Pobierz go na '
-              'ekranie regionów — sama mapa daje tło, nie trasy.',
+          message: l.offlineNoGraph,
         ),
       (true, false) => (
           tone: StatusTone.success,
-          message: 'Trasy policzą się bez zasięgu w regionach: '
-              '${widget.regionsWithGraph.join(', ')}.',
+          message: l.offlineReady(widget.regionsWithGraph.join(', ')),
         ),
     };
   }
 
   @override
   Widget build(BuildContext context) {
-    final stan = _stan;
+    final l = AppLocalizations.of(context);
+    final profile = Phrases.of(context).messages.profileLabel;
+    final stan = _stan(l);
     return SettingsScaffold(
-      title: 'Routing bez zasięgu',
+      title: l.menuOfflineRouting,
       children: [
         StatusBanner(tone: stan.tone, message: stan.message),
         SectionCard(
-          title: 'Czym liczyć trasy',
+          title: l.offlineModeTitle,
           child: RadioGroup<RoutingMode>(
             groupValue: widget.mode,
             onChanged: (v) => v == null ? null : widget.onModeChanged(v),
@@ -86,44 +87,37 @@ class _OfflineRoutingPageState extends State<OfflineRoutingPage> {
                 _Tryb(
                   value: RoutingMode.auto,
                   selected: widget.mode,
-                  title: 'Instancja, a bez zasięgu telefon',
-                  subtitle: 'Zalecane. Instancja zna krętość dróg, więc daje '
-                      'lepsze trasy; telefon wchodzi dopiero, gdy nie ma '
-                      'połączenia.',
+                  title: l.offlineModeAuto,
+                  subtitle: l.offlineModeAutoHint,
                 ),
                 _Tryb(
                   value: RoutingMode.preferOffline,
                   selected: widget.mode,
-                  title: 'Zawsze telefon, gdy ma dane',
-                  subtitle: 'Dla jadących z wyłączonym transferem. Trasy będą '
-                      'inne niż te z instancji — patrz niżej.',
+                  title: l.offlineModePrefer,
+                  subtitle: l.offlineModePreferHint,
                   disabled: !_ready,
                 ),
                 _Tryb(
                   value: RoutingMode.onlineOnly,
                   selected: widget.mode,
-                  title: 'Tylko instancja',
-                  subtitle: 'Pełna jakość profili także w kiepskim zasięgu. Bez '
-                      'połączenia trasa się nie policzy i aplikacja powie to '
-                      'wprost.',
+                  title: l.offlineModeOnline,
+                  subtitle: l.offlineModeOnlineHint,
                 ),
               ],
             ),
           ),
         ),
         SectionCard(
-          title: 'Czym różni się trasa z telefonu',
+          title: l.offlineDiffTitle,
           // Rozwijana ta sekcja nie jest i nie będzie: to jest **powód
           // istnienia tego ekranu**. Schowanie jej za dotknięciem znaczyłoby,
           // że różnice odkrywa się dopiero na trasie.
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const InfoRow(
+              InfoRow(
                 icon: Icons.turn_sharp_right,
-                text: 'Silnik na telefonie nie zna krętości dróg — nie ma '
-                    'czym premiować zakrętów. Zakręty biorą się z bazy '
-                    'krętych korytarzy, przez którą przewlekamy trasę.',
+                text: l.offlineDiffCurves,
               ),
               InfoRow(
                 icon: widget.hasCorridors
@@ -131,42 +125,27 @@ class _OfflineRoutingPageState extends State<OfflineRoutingPage> {
                     : Icons.warning_amber,
                 highlight: !widget.hasCorridors,
                 text: widget.hasCorridors
-                    ? 'Baza korytarzy jest na telefonie — trasy offline '
-                        'będą kręte.'
-                    : 'Bazy korytarzy nie ma na telefonie. Bez niej trasy '
-                        'offline są wyraźnie prostsze. Dobierz ją na '
-                        'ekranie regionów.',
+                    ? l.offlineCorridorsPresent
+                    : l.offlineCorridorsMissing,
               ),
-              const InfoRow(
+              InfoRow(
                 icon: Icons.terrain,
-                text: 'Profil „Zakręty w górach” bez zasięgu schodzi do '
-                    '„Maksimum zakrętów”: silnik nie umie premiować '
-                    'podjazdów, a baza korytarzy nie zna wysokości. '
-                    'Przewyższenia gotowej trasy to osobna sprawa — te '
-                    'potrafimy policzyć.',
+                text: l.offlineDiffHills(
+                    profile('curvy_hills'), profile('curvy')),
               ),
-              const InfoRow(
+              InfoRow(
                 icon: Icons.alt_route,
-                text: '„Boczne drogi” działa zgrubniej: telefon ma jedno '
-                    'pokrętło na drogi główne i nie odróżnia wojewódzkiej '
-                    'od powiatowej.',
+                text: l.offlineDiffBackroads(profile('backroads')),
               ),
               InfoRow(
                 icon: Icons.trending_up,
                 text: widget.hasElevation
-                    ? 'Przewyższenia liczymy z rastra wysokości o oczku '
-                        'około 280 m — zgrubniej niż instancja, która ma '
-                        'pełne dane. Liczba jest przybliżona, ale nie '
-                        'zmyślona.'
-                    : 'Przewyższeń trasa z telefonu nie podaje w ogóle: '
-                        'rastra wysokości nie ma na telefonie. Dobierz go '
-                        'na ekranie regionów.',
+                    ? l.offlineElevationPresent
+                    : l.offlineElevationMissing,
               ),
-              const InfoRow(
+              InfoRow(
                 icon: Icons.loop,
-                text: 'Pętle nadal układa generator w aplikacji, ze '
-                    'zwykłych tras. Wbudowany generator instancji bez '
-                    'zasięgu nie działa.',
+                text: l.offlineDiffLoops,
               ),
             ],
           ),

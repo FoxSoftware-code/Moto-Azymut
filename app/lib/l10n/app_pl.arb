@@ -1,0 +1,673 @@
+{
+  "@@locale": "pl",
+  "appConnecting": "Łączę z instancją…",
+  "appLoadingProfiles": "Wczytuję profile…",
+  "appearanceTitle": "Wygląd",
+  "appearanceSubtitle": "Kolory aplikacji i linii trasy. Zmiana działa od razu.",
+  "appearancePalette": "Paleta",
+  "appearancePaletteDescription": "Dwie, bo na mapie wyglądają inaczej niż na opisie.",
+  "appearanceBrightness": "Jasność",
+  "appearanceBrightnessDescription": "Ekran jazdy i tak przełącza się sam wraz z zachodem słońca — to ustawienie dotyczy planowania.",
+  "appearanceSystem": "System",
+  "appearanceLight": "Jasny",
+  "appearanceDark": "Ciemny",
+  "appearanceLanguage": "Język",
+  "appearanceLanguageDescription": "Interfejs i zapowiedzi głosowe. „System” bierze język telefonu.",
+  "appearanceOrientation": "Orientacja ekranu",
+  "appearanceOrientationDescription": "Na nawigacji motocyklowej albo telefonie bokiem w uchwycie wybierz „Poziomo” — wtedy wybój nie obróci ekranu w trakcie jazdy.",
+  "appearanceOrientationAuto": "Auto",
+  "appearanceOrientationLandscape": "Poziomo",
+  "appearanceOrientationPortrait": "Pionowo",
+  "paletteEarth": "Ziemia",
+  "paletteEarthDescription": "Ciepły brąz — dotychczasowy wygląd aplikacji.",
+  "paletteAzimuth": "Azymut",
+  "paletteAzimuthDescription": "Grafit z bursztynem — mocniejszy kontrast na tle mapy.",
+  "sheetNoFuelInRange": "Brak stacji w zasięgu baku ({km} km) — tankuj wcześniej.",
+  "@sheetNoFuelInRange": {
+    "placeholders": {
+      "km": {
+        "type": "int"
+      }
+    }
+  },
+  "sheetEmptyTitle": "Dotknij mapy, by dodać punkty",
+  "sheetEmptyMessage": "Albo zacznij od wyszukania celu, od swojej pozycji lub od pętli spod domu.",
+  "actionSearch": "Szukaj",
+  "actionMyLocation": "Moja pozycja",
+  "actionLoop": "Pętla",
+  "actionClose": "Zamknij",
+  "sheetCalculate": "Wyznacz trasę",
+  "sheetRide": "Jedź",
+  "sheetShare": "Udostępnij",
+  "sheetRegions": "Regiony",
+  "sheetBlockedAreas": "Ominięte odcinki: {count}. Przelicz trasę po każdej blokadzie.",
+  "@sheetBlockedAreas": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sheetClear": "Wyczyść",
+  "hintPointOutOfBounds": "Przesuń punkt w obszar, dla którego instancja ma dane.",
+  "hintPointNotFound": "Dotknij bliżej drogi — w tym miejscu nie ma nic przejezdnego.",
+  "hintNetwork": "Sprawdź, czy instancja jest osiągalna.",
+  "sheetNoRoute": "Brak trasy",
+  "sheetRecalculate": "Przelicz",
+  "statDistance": "Dystans",
+  "statDuration": "Czas jazdy",
+  "statCurves": "Udział zakrętów",
+  "statAscent": "Przewyższenie",
+  "sheetLoopVariants": "Warianty pętli",
+  "sheetRouteVariants": "Warianty trasy",
+  "loopVariantRepeats": "{km} km · {percent}% tymi samymi drogami",
+  "@loopVariantRepeats": {
+    "placeholders": {
+      "km": {
+        "type": "int"
+      },
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "loopVariantScore": "ocena {score}/100",
+  "@loopVariantScore": {
+    "placeholders": {
+      "score": {
+        "type": "int"
+      }
+    }
+  },
+  "loopVariantMajorRoads": "drogi główne {percent}%",
+  "@loopVariantMajorRoads": {
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "loopVariantVia": "przez {names}",
+  "@loopVariantVia": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "loopVariantManyRepeats": "dużo powtórek tej samej drogi",
+  "aiRouteTitle": "Trasa ułożona ze zdania",
+  "aiRouteVia": "Przez: {stops}",
+  "@aiRouteVia": {
+    "placeholders": {
+      "stops": {
+        "type": "String"
+      }
+    }
+  },
+  "sourcePhoneWithCorridors": "Policzone na telefonie; zakręty z bazy korytarzy (przez: {names}).",
+  "@sourcePhoneWithCorridors": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "sourcePhoneWithoutCorridors": "Policzone na telefonie, bez bazy korytarzy — trasa jest prostsza niż ta z instancji.",
+  "sourceDegradedProfile": "Offline nie zna nachyleń — użyto profilu „{profile}”.",
+  "@sourceDegradedProfile": {
+    "placeholders": {
+      "profile": {
+        "type": "String"
+      }
+    }
+  },
+  "profileSheetTitle": "Jak kręta ma być trasa?",
+  "tuningCurviness": "Agresywność krętości",
+  "tuningCurvinessHint": "niżej — prościej, wyżej — więcej zakrętów",
+  "tuningDetour": "Akceptowane nadłożenie",
+  "tuningDetourHint": "ile kilometrów wolno dołożyć dla lepszej drogi",
+  "fuelRangeTitle": "Zasięg baku",
+  "fuelRangeSubtitle": "Ostrzeżenia o stacjach wzdłuż trasy",
+  "aiSettingsTitle": "Planowanie zdaniem",
+  "aiSettingsSubtitle": "Adres modelu i włącznik warstwy AI",
+  "avoidSheetTitle": "Których dróg unikać?",
+  "avoidMotorways": "Autostrady i ekspresówki",
+  "avoidMainRoads": "Drogi główne",
+  "avoidUnpaved": "Nawierzchnie nieutwardzone",
+  "avoidFerries": "Promy",
+  "avoidStrict": "Zakaz jest bezwzględny — silnik nadłoży drogi, zamiast poprowadzić trasę zakazanym odcinkiem.",
+  "waypointsSheetTitle": "Punkty trasy",
+  "waypointsEmpty": "Dotknij mapy, by dodać pierwszy punkt.",
+  "waypointsReverse": "Odwróć trasę",
+  "waypointsClearAll": "Wyczyść wszystkie",
+  "waypointRemove": "Usuń punkt",
+  "loopSheetTitle": "Pętla — wróć tam, skąd ruszyłeś",
+  "loopStart": "Start",
+  "loopProfile": "Charakter trasy",
+  "loopAnchorsTitle": "Prowadź przez",
+  "loopAnchorsCorridors": "Kręte drogi",
+  "loopAnchorsCorridorsHint": "Punkty lądują na krętych odcinkach z mapy krętości.",
+  "loopAnchorsCorridorsMissing": "Ta instancja nie ma bazy krętości.",
+  "loopAnchorsPlaces": "Miejscowości",
+  "loopAnchorsPlacesHint": "Przez miasteczka i wsie — będzie gdzie stanąć i zjeść.",
+  "loopAnchorsPlacesMissing": "Ta instancja nie wystawia indeksu miejscowości.",
+  "loopAnchorsCircle": "Sam okrąg",
+  "loopAnchorsCircleHint": "Bez dociągania do czegokolwiek. Tylko dystans i powrót w to samo miejsce.",
+  "loopBuild": "Ułóż pętlę",
+  "hazardsSheetTitle": "Ostrzeżenia na trasie",
+  "hazardFromStart": "{km} km od startu",
+  "@hazardFromStart": {
+    "placeholders": {
+      "km": {
+        "type": "String"
+      }
+    }
+  },
+  "hazardShowOnMap": "Pokaż na mapie",
+  "hazardHideOnRoute": "Ukryj na tej trasie",
+  "hazardSectionLength": "Długość odcinka",
+  "hazardCoordinates": "Współrzędne",
+  "hazardSource": "Źródło",
+  "hazardSourceGitd": "Rejestr GITD (CANARD), CC0",
+  "hazardSourceUnknown": "nieznane",
+  "hazardAddAsWaypoint": "Dodaj jako punkt trasy",
+  "searchNothingFound": "Nic nie znaleziono.",
+  "searchConnectionFailed": "Nie udało się połączyć z instancją.",
+  "searchHint": "Miejscowość, ulica, obiekt…",
+  "waypointMove": "Przesuń",
+  "waypointDelete": "Usuń",
+  "waypointChecking": "Sprawdzam…",
+  "waypointNear": "okolice: {name} ({km} km)",
+  "@waypointNear": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "km": {
+        "type": "String"
+      }
+    }
+  },
+  "pointRemoved": "Usunięto punkt {number}",
+  "@pointRemoved": {
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "pointMoved": "Przesunięto punkt {number}",
+  "@pointMoved": {
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "actionUndo": "Cofnij",
+  "actionCancel": "Anuluj",
+  "actionSave": "Zapisz",
+  "actionOpen": "Otwórz",
+  "fuelRangeOff": "wył.",
+  "fuelRangeHint": "Zero wyłącza ostrzeżenia. Inaczej sprawdzamy stacje wzdłuż trasy.",
+  "noPosition": "Brak pozycji — sprawdź zgodę na lokalizację i GPS.",
+  "loopStartFirstPoint": "pierwszy punkt",
+  "loopStartMapCenter": "środek mapy",
+  "loopStartMyLocation": "Twoja lokalizacja",
+  "aiDialogTitle": "Zaplanuj zdaniem",
+  "aiDialogHint": "Kręta pętla 200 km z Kielc, zamki po drodze, bez ekspresówek",
+  "aiDialogExplain": "Współrzędne biorą się z mapy miejsc, trasę liczy silnik. Model układa tylko zamówienie i opis.",
+  "aiDialogPlan": "Planuj",
+  "shareLinkTitle": "Link do trasy",
+  "shareLinkSubtitle": "Punkty i ustawienia. Odbiorca liczy trasę u siebie.",
+  "shareGpxTitle": "Plik GPX",
+  "shareGpxSubtitle": "Gotowa geometria dla innej nawigacji i komputera pokładowego.",
+  "openLinkTitle": "Otwórz link z trasą",
+  "openLinkHint": "Wklej link albo całą wiadomość",
+  "routeLoaded": "Trasa wczytana. Naciśnij „Przelicz”, jeśli chcesz ją odświeżyć.",
+  "gpxEmpty": "Plik GPX jest pusty.",
+  "gpxNotGpx": "To nie wygląda na plik GPX.",
+  "gpxNoPoints": "W pliku nie ma ani dwóch punktów, ani śladu trasy.",
+  "gpxTooFewPoints": "Za mało punktów, żeby zbudować trasę.",
+  "gpxLoaded": "GPX wczytany. Naciśnij „Przelicz”, jeśli to plan punktów.",
+  "notRouteLink": "To nie jest link z trasą.",
+  "linkPlanLoaded": "{name}: {count} pkt. Naciśnij „Przelicz”.",
+  "@linkPlanLoaded": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "linkPlanDefaultName": "Trasa z linku",
+  "mapCurvyHide": "Ukryj mapę krętości",
+  "mapCurvyShow": "Pokaż mapę krętości",
+  "mapPoiHide": "Ukryj miejsca",
+  "mapPoiShow": "Pokaż miejsca",
+  "mapExplorerHide": "Ukryj Odkrywcę",
+  "mapExplorerShow": "Pokaż Odkrywcę",
+  "mapBlockActive": "Dotknij trasy, by ją ominąć",
+  "mapBlock": "Blokuj odcinek trasy",
+  "mapZoomIn": "Przybliż",
+  "mapZoomOut": "Oddal",
+  "mapNorthUp": "Północ u góry",
+  "mapShowMyLocation": "Pokaż moją pozycję",
+  "recordingChip": "Nagrywanie… {km} km",
+  "@recordingChip": {
+    "placeholders": {
+      "km": {
+        "type": "String"
+      }
+    }
+  },
+  "movingPoint": "Przenoszę punkt {number}",
+  "@movingPoint": {
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "movingPointHint": "Dotknij mapy w nowym miejscu.",
+  "pillAvoid": "Unikaj",
+  "pillAvoidCount": "Unikaj ({count})",
+  "@pillAvoidCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pillAi": "Zdaniem",
+  "pillGroup": "Grupa",
+  "pillGroupCount": "Grupa ({count})",
+  "@pillGroupCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "searchPlace": "Szukaj miejsca",
+  "searchUnavailable": "Ta instancja nie ma wyszukiwarki",
+  "offlineChip": "Offline",
+  "reconnect": "Połącz ponownie",
+  "menuSettings": "Ustawienia",
+  "menuEnforcementWarnings": "Ostrzegaj o kontroli prędkości",
+  "menuLibrary": "Trasy i pliki",
+  "menuTracks": "Nagrane przejazdy",
+  "menuRegions": "Regiony offline",
+  "menuOfflineRouting": "Routing bez zasięgu",
+  "menuGroup": "Jazda w grupie",
+  "menuInstance": "Zmień instancję",
+  "waypointPinMoving": "Dotknij mapy, by przenieść ten punkt",
+  "waypointPinTap": "Dotknij, by zobaczyć punkt",
+  "navViewIsometric": "Widok izometryczny",
+  "navViewFollow": "Widok śledzący z bliska",
+  "navViewNorthUp": "Widok z góry, północ na górze",
+  "navViewTooltip": "{view} — dotknij, by zmienić",
+  "@navViewTooltip": {
+    "placeholders": {
+      "view": {
+        "type": "String"
+      }
+    }
+  },
+  "navNoLocationAccess": "Brak dostępu do lokalizacji.",
+  "navUnmute": "Włącz głos",
+  "navMute": "Wycisz",
+  "navStopRecording": "Zatrzymaj nagrywanie",
+  "navRecord": "Nagrywaj przejazd",
+  "navRecenter": "Wróć do mnie",
+  "navRerouting": "Przeliczam trasę…",
+  "navWaitingForSignal": "Czekam na sygnał…",
+  "navSkipPoint": "Pomiń punkt",
+  "navThen": "za {distance}",
+  "@navThen": {
+    "placeholders": {
+      "distance": {
+        "type": "String"
+      }
+    }
+  },
+  "navEnd": "Zakończ",
+  "navEta": "przyjazd",
+  "navRemaining": "zostało",
+  "navTime": "czas",
+  "navHoldToEnd": "Przytrzymaj, żeby zakończyć nawigację",
+  "navFinish": "Koniec",
+  "scanNoCamera": "Ten telefon nie ma aparatu.",
+  "scanCameraDenied": "Bez dostępu do aparatu nie da się zeskanować kodu. Zaproszenie możesz wkleić linkiem.",
+  "scanCameraFailed": "Aparat nie wstał ({reason}).",
+  "@scanCameraFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "scanNotInvite": "To nie jest zaproszenie do grupy.",
+  "scanTitle": "Zeskanuj zaproszenie",
+  "scanAim": "Wyceluj w kod QR na cudzym ekranie.",
+  "scanPasteInstead": "Wklej link zamiast tego",
+  "scanPasteInvalid": "To nie wygląda na zaproszenie do grupy.",
+  "scanPasteTitle": "Wklej zaproszenie",
+  "scanJoin": "Dołącz",
+  "groupLeave": "Wyjdź z grupy",
+  "groupRetrying": "Próbuję połączyć się dalej.",
+  "groupConnected": "Grupa połączona.",
+  "groupInviteValidUntil": "Zaproszenie ważne do {time}.",
+  "@groupInviteValidUntil": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "groupBackgroundInfo": "Twoja pozycja idzie także przy zgaszonym ekranie, dopóki jesteś w grupie.",
+  "groupAloneTitle": "Jesteś sam w grupie",
+  "groupAloneMessage": "Pokaż komuś kod QR z dołu ekranu albo wyślij link. Nie trzeba zakładać konta.",
+  "groupColumn": "Kolumna",
+  "groupColumnApprox": "Bez policzonej trasy kolejność jest przybliżona — liczy się odległość ode mnie, nie miejsce w kolumnie.",
+  "groupColumnFromFront": "Od czoła kolumny.",
+  "groupToLast": "do ostatniego",
+  "groupLastRider": "zamyka kolumnę",
+  "groupLastSeen": "ostatnio widziany {minutes, plural, =0{przed chwilą} =1{minutę temu} other{{minutes} min temu}}",
+  "@groupLastSeen": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "groupNow": "teraz",
+  "groupAgo": "{minutes, plural, =0{przed chwilą} =1{minutę temu} other{{minutes} min temu}}",
+  "@groupAgo": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "groupEvents": "Co się dzieje",
+  "groupInvite": "Zaproszenie",
+  "groupInviteDescription": "Kto ma ten link, ten jest w grupie — innej kontroli dostępu nie ma i dlatego zaproszenie wygasa.",
+  "groupValidUntil": "Ważne do {time}.",
+  "@groupValidUntil": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "groupSendLink": "Wyślij link",
+  "groupCopyLink": "Skopiuj link",
+  "groupLinkCopied": "Link skopiowany.",
+  "groupScan": "Skanuj cudzy kod",
+  "groupMe": "Ty w grupie",
+  "groupLabel": "Etykieta",
+  "groupLabelHelper": "Dwa znaki — tyle mieści się w znaczniku na mapie.",
+  "groupSpoken": "Mów o tym, co się dzieje",
+  "groupSpokenSubtitle": "Odpadnięcie i dłuższy postój czytane głosem, tak jak manewry.",
+  "decimalSeparator": ",",
+  "@decimalSeparator": {
+    "description": "Separator dziesiętny w liczbach wyświetlanych bez NumberFormat."
+  },
+  "offlineNoEngine": "Ta wersja aplikacji nie ma silnika routingu na telefonie. Trasy liczy wyłącznie instancja.",
+  "offlineNoGraph": "Żaden pobrany region nie ma pliku routingu. Pobierz go na ekranie regionów — sama mapa daje tło, nie trasy.",
+  "offlineReady": "Trasy policzą się bez zasięgu w regionach: {regions}.",
+  "@offlineReady": {
+    "placeholders": {
+      "regions": {
+        "type": "String"
+      }
+    }
+  },
+  "offlineModeTitle": "Czym liczyć trasy",
+  "offlineModeAuto": "Instancja, a bez zasięgu telefon",
+  "offlineModeAutoHint": "Zalecane. Instancja zna krętość dróg, więc daje lepsze trasy; telefon wchodzi dopiero, gdy nie ma połączenia.",
+  "offlineModePrefer": "Zawsze telefon, gdy ma dane",
+  "offlineModePreferHint": "Dla jadących z wyłączonym transferem. Trasy będą inne niż te z instancji — patrz niżej.",
+  "offlineModeOnline": "Tylko instancja",
+  "offlineModeOnlineHint": "Pełna jakość profili także w kiepskim zasięgu. Bez połączenia trasa się nie policzy i aplikacja powie to wprost.",
+  "offlineDiffTitle": "Czym różni się trasa z telefonu",
+  "offlineDiffCurves": "Silnik na telefonie nie zna krętości dróg — nie ma czym premiować zakrętów. Zakręty biorą się z bazy krętych korytarzy, przez którą przewlekamy trasę.",
+  "offlineCorridorsPresent": "Baza korytarzy jest na telefonie — trasy offline będą kręte.",
+  "offlineCorridorsMissing": "Bazy korytarzy nie ma na telefonie. Bez niej trasy offline są wyraźnie prostsze. Dobierz ją na ekranie regionów.",
+  "offlineDiffHills": "Profil „{hills}” bez zasięgu schodzi do „{curvy}”: silnik nie umie premiować podjazdów, a baza korytarzy nie zna wysokości. Przewyższenia gotowej trasy to osobna sprawa — te potrafimy policzyć.",
+  "@offlineDiffHills": {
+    "placeholders": {
+      "hills": {
+        "type": "String"
+      },
+      "curvy": {
+        "type": "String"
+      }
+    }
+  },
+  "offlineDiffBackroads": "„{profile}” działa zgrubniej: telefon ma jedno pokrętło na drogi główne i nie odróżnia wojewódzkiej od powiatowej.",
+  "@offlineDiffBackroads": {
+    "placeholders": {
+      "profile": {
+        "type": "String"
+      }
+    }
+  },
+  "offlineElevationPresent": "Przewyższenia liczymy z rastra wysokości o oczku około 280 m — zgrubniej niż instancja, która ma pełne dane. Liczba jest przybliżona, ale nie zmyślona.",
+  "offlineElevationMissing": "Przewyższeń trasa z telefonu nie podaje w ogóle: rastra wysokości nie ma na telefonie. Dobierz go na ekranie regionów.",
+  "offlineDiffLoops": "Pętle nadal układa generator w aplikacji, ze zwykłych tras. Wbudowany generator instancji bez zasięgu nie działa.",
+  "regionDownloaded": "Pobrano {name}. Mapa działa teraz bez zasięgu.",
+  "@regionDownloaded": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "regionDownloadFailed": "Nie udało się pobrać regionu.",
+  "regionRemoveTitle": "Usunąć {name}?",
+  "@regionRemoveTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "regionRemoveBody": "Zwolni się {size}. Pobranie na nowo wymaga zasięgu.",
+  "@regionRemoveBody": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "regionKeep": "Zostaw",
+  "regionsNoneAvailable": "Ta instancja nie wystawia regionów do pobrania. Mapa działa wtedy tylko z zasięgiem.",
+  "regionsNoteGraph": "Pobrany region liczy trasy bez zasięgu. Silnik na telefonie nie zna krętości dróg, więc trasy będą inne niż te z instancji — szczegóły w „{screen}”.",
+  "@regionsNoteGraph": {
+    "placeholders": {
+      "screen": {
+        "type": "String"
+      }
+    }
+  },
+  "regionsNoteMapOnly": "Pobrany region daje mapę bez zasięgu. Żeby liczyć trasy, dobierz do niego plik routingu — sama mapa to tło, nie trasy.",
+  "regionDataFrom": "Dane z {date}",
+  "@regionDataFrom": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "regionProgress": "{received} z {total}",
+  "@regionProgress": {
+    "placeholders": {
+      "received": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "regionUseMap": "Mapa z tego regionu",
+  "regionRemoveData": "Usuń pobrane dane",
+  "regionCancel": "Przerwij",
+  "regionDownload": "Pobierz",
+  "regionKindTiles": "mapa",
+  "regionKindCurvy": "krętość",
+  "regionKindGraph": "routing",
+  "regionKindCorridors": "korytarze",
+  "regionKindElevation": "wysokości",
+  "aiPageSubtitle": "Model układa zamówienie i opis. Trasę liczy silnik, a współrzędne biorą się z bazy instancji.",
+  "aiEnable": "Włącz warstwę AI",
+  "aiEnableNoEndpoint": "Podaj adres endpointu — bez niego nie ma czego włączać.",
+  "aiEnableHint": "Wyłączona domyślnie. Nic nie wychodzi z telefonu, dopóki jej nie włączysz.",
+  "aiWhereTitle": "Dokąd wysyłać",
+  "aiEndpointLabel": "Adres endpointu (zgodny z OpenAI)",
+  "aiEndpointNoProxy": "Ta instancja nie wystawia własnego proxy AI.",
+  "aiEndpointProxy": "Puste = proxy instancji „{name}”.",
+  "@aiEndpointProxy": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "aiThisInstance": "tej instancji",
+  "aiModel": "Model",
+  "aiModelHint": "np. llama3.1 albo gpt-4o-mini",
+  "aiKey": "Klucz API (opcjonalny)",
+  "aiKeyHelper": "Własny Ollama w sieci domowej i proxy instancji klucza nie potrzebują.",
+  "aiKeyHide": "Ukryj klucz",
+  "aiKeyShow": "Pokaż klucz",
+  "aiSentTitle": "Co wychodzi z telefonu",
+  "aiSentBody": "• twoje zdanie („kręta pętla 200 km z Kielc”),\n• liczby policzonej trasy: dystans, czas, krętość, nazwy przystanków.",
+  "aiNotDoneTitle": "Czego model nie robi",
+  "aiNotDoneBody": "• nie podaje współrzędnych — biorą się z bazy OpenStreetMap tej instancji,\n• nie opisuje trasy, której nie policzył silnik.",
+  "instanceBadAddress": "To nie wygląda na adres instancji.",
+  "instanceConnectFailed": "Nie udało się połączyć: {error}",
+  "@instanceConnectFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "instanceTitle": "Instancja",
+  "instanceSubtitle": "Aplikacja nie ma domyślnego serwera — postaw własny (docker compose) albo wpisz publiczny, któremu ufasz.",
+  "instanceRemembered": "Adres został zapamiętany — spróbuj połączyć się ponownie.",
+  "instanceAddress": "Adres instancji",
+  "instanceCheck": "Sprawdź połączenie",
+  "instanceCheckHint": "Sprawdź adres i to, czy instancja odpowiada na /instance.json.",
+  "instanceUseCached": "Pracuj na zapamiętanej instancji",
+  "instanceRegion": "Region: {region}",
+  "@instanceRegion": {
+    "placeholders": {
+      "region": {
+        "type": "String"
+      }
+    }
+  },
+  "instanceDataDate": "Dane z dnia: {date}",
+  "@instanceDataDate": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "instanceNoInfo": "brak informacji",
+  "instancePrivacy": "Deklaracja prywatności: {model}",
+  "@instancePrivacy": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "instanceUse": "Używaj tej instancji",
+  "trackSaved": "Zapisano przejazd",
+  "trackExportGpx": "Eksport GPX",
+  "trackDeleted": "Nagranie usunięte.",
+  "trackRename": "Zmień nazwę",
+  "nameLabel": "Nazwa",
+  "trackDeleteTitle": "Usunąć nagranie?",
+  "trackLive": "{km} km · {points} pkt",
+  "@trackLive": {
+    "placeholders": {
+      "km": {
+        "type": "String"
+      },
+      "points": {
+        "type": "int"
+      }
+    }
+  },
+  "trackLocalOnly": "Tylko na telefonie — nic nie leci na serwer",
+  "trackNone": "Brak nagrań. Włącz nagrywanie przed wyjazdem.",
+  "busyRoute": "Liczę trasę…",
+  "busyLoop": "Układam pętlę… {done}/{total}",
+  "@busyLoop": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "poiCastle": "Zamek",
+  "poiRuins": "Ruiny",
+  "poiMonument": "Pomnik",
+  "poiViewpoint": "Punkt widokowy",
+  "poiAttraction": "Atrakcja",
+  "poiMuseum": "Muzeum",
+  "poiArt": "Sztuka",
+  "poiPeak": "Szczyt",
+  "poiWaterfall": "Wodospad",
+  "poiFuel": "Stacja paliw",
+  "poiCafe": "Kawiarnia",
+  "poiFood": "Jedzenie",
+  "poiCamping": "Kemping",
+  "poiLodging": "Nocleg",
+  "gpxImportTitle": "Import pliku GPX",
+  "gpxImportPlanHint": "Wczytaj waypointy i przelicz trasę na swoim profilu.",
+  "gpxImportTrack": "Ślad jak jest",
+  "gpxImportTrackHint": "Nawiguj po geometrii z pliku — bez przeliczania silnikiem.",
+  "librarySaveTitle": "Zapisz trasę",
+  "librarySaved": "Trasa zapisana lokalnie.",
+  "libraryImportGpx": "Importuj GPX",
+  "libraryOpenLink": "Otwórz link",
+  "librarySaveCurrent": "Zapisz bieżącą",
+  "libraryEmpty": "Tu pojawią się ostatnie trasy i te, które oznaczysz gwiazdką. Wszystko zostaje na telefonie.",
+  "libraryStarred": "Ulubione",
+  "libraryRecent": "Ostatnie",
+  "libraryPoints": "{count} pkt",
+  "@libraryPoints": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryWithGeometry": "z geometrią",
+  "libraryUnstar": "Usuń z ulubionych",
+  "libraryStar": "Dodaj do ulubionych",
+  "poiSheetTitle": "Miejsca na mapie",
+  "poiSheetHint": "Dane z instancji (OpenStreetMap). Bez konta, bez wysyłania Twojej trasy.",
+  "explorerRidden": "Jasne = jechałeś",
+  "explorerNotYet": "Ciemne = jeszcze nie",
+  "explorerZoomHint": "Przybliż, by zobaczyć luki",
+  "chartElevation": "Profil wysokości",
+  "chartCurviness": "Profil krętości",
+  "curvyHigh": "bardzo kręte",
+  "curvyMedium": "kręte",
+  "curvyLow": "lekko kręte"
+}

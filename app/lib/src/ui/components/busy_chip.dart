@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:moto_router/l10n/app_localizations.dart';
 
 /// „Liczę…” na mapie. Zwykła trasa wraca w sekundę, pętla to kilkanaście
 /// zapytań — bez licznika ekran wygląda na zawieszony i ludzie zabijają
@@ -23,7 +24,9 @@ class BusyChip extends StatelessWidget {
         ),
       ),
       label: Text(
-        p == null ? 'Liczę trasę…' : 'Układam pętlę… ${p.$1}/${p.$2}',
+        p == null
+            ? AppLocalizations.of(context).busyRoute
+            : AppLocalizations.of(context).busyLoop(p.$1, p.$2),
       ),
     );
   }

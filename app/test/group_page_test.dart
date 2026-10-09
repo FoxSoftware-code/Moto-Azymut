@@ -11,6 +11,7 @@ import 'package:moto_router/src/text/pl_phrases.dart';
 import 'package:moto_router/src/navigation/position_source.dart';
 import 'package:moto_router/src/ui/ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'l10n_helpers.dart';
 
 class _Transport implements GroupTransport {
   final _incoming = StreamController<GroupMessage>.broadcast();
@@ -53,7 +54,8 @@ class _Invites implements GroupInvites {
   final List<GroupInvite> shared = [];
 
   @override
-  Future<void> share(GroupInvite invite) async => shared.add(invite);
+  Future<void> share(GroupInvite invite, {String subject = ''}) async =>
+      shared.add(invite);
 }
 
 final _invite = GroupInvite(
@@ -80,6 +82,9 @@ Future<(GroupController, _Transport, _Positions)> _pump(
   );
   await controller.join();
   await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
     theme: motoTheme(MotoPalette.ziemia, Brightness.light),
     home: GroupPage(
       controller: controller,
@@ -189,14 +194,20 @@ void main() {
       tester,
       privacyModel: PrivacyModel.referenceEphemeral,
     );
-    expect(find.text(PlStatusPhrases.groupPrivacyReference), findsOneWidget);
+    expect(
+        find.text(const PlStatusPhrases()
+            .groupPrivacySubtitle(PrivacyModel.referenceEphemeral)),
+        findsOneWidget);
     controller.dispose();
   });
 
   testWidgets('instancja operatora — deklaratywne copy prywatności',
       (tester) async {
     final (controller, _, _) = await _pump(tester);
-    expect(find.text(PlStatusPhrases.groupPrivacyOperator), findsOneWidget);
+    expect(
+        find.text(const PlStatusPhrases()
+            .groupPrivacySubtitle(PrivacyModel.operatorEphemeral)),
+        findsOneWidget);
     controller.dispose();
   });
 }

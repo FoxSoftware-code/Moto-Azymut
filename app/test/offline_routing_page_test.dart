@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart';
 import 'package:moto_router/src/settings/offline_routing_page.dart';
+import 'l10n_helpers.dart';
 
 Widget _ekran({
   RoutingMode mode = RoutingMode.auto,
@@ -12,6 +13,9 @@ Widget _ekran({
   ValueChanged<RoutingMode>? onModeChanged,
 }) =>
     MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: OfflineRoutingPage(
         mode: mode,
         hasEngine: hasEngine,
@@ -33,7 +37,7 @@ void main() {
 
     // Reszta listy różnic leży poniżej zgięcia, ale ekran ustawień buduje
     // sekcje w całości — także to, czego jeszcze nie widać.
-    expect(find.textContaining('Zakręty w górach'), findsOneWidget);
+    expect(find.textContaining('Serpentyny górskie'), findsOneWidget);
     expect(find.textContaining('Przewyższeń'), findsOneWidget);
     expect(find.textContaining('Pętle nadal układa'), findsOneWidget);
   });

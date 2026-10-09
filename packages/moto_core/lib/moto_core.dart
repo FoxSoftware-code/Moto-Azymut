@@ -25,7 +25,6 @@ export 'src/geo.dart';
 export 'src/geocoding/geocoder.dart';
 export 'src/geocoding/near_place_label.dart';
 export 'src/geocoding/place_source.dart';
-export 'src/waypoint_label.dart';
 export 'src/group/group_alerts.dart';
 export 'src/group/group_link.dart';
 export 'src/group/group_message.dart';

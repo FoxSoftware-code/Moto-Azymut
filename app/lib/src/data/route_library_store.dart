@@ -12,7 +12,9 @@ class RouteLibraryStore {
   static const maxRoutes = 50;
 
   final File _file;
-  List<SavedRoute> _cache = const [];
+  /// Lista **modyfikowalna**: `save` i `delete` zmieniają ją w miejscu.
+  /// Stała `const []` wywracała pierwszy zapis na świeżej instalacji.
+  List<SavedRoute> _cache = [];
   bool _loaded = false;
 
   static Future<RouteLibraryStore> open() async {
@@ -76,14 +78,14 @@ class RouteLibraryStore {
     if (_loaded) return;
     _loaded = true;
     if (!await _file.exists()) {
-      _cache = const [];
+      _cache = [];
       return;
     }
     try {
       final raw = await _file.readAsString();
-      _cache = SavedRoute.decodeList(raw);
+      _cache = List.of(SavedRoute.decodeList(raw));
     } on Object catch (_) {
-      _cache = const [];
+      _cache = [];
     }
   }
 

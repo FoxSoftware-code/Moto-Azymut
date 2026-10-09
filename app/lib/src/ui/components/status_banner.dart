@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:moto_router/l10n/app_localizations.dart';
 
 import '../tokens.dart';
 
@@ -114,7 +115,7 @@ class StatusBanner extends StatelessWidget {
                 onPressed: onDismiss,
                 icon: const Icon(Icons.close, size: 18),
                 color: skin.foreground,
-                tooltip: 'Zamknij',
+                tooltip: AppLocalizations.of(context).actionClose,
                 visualDensity: VisualDensity.compact,
               ),
           ],

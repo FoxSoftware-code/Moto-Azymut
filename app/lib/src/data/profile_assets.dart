@@ -1,7 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:moto_core/moto_core.dart';
 
-import '../text/routing_text.dart';
 
 /// Wczytuje profile z assetów.
 ///
@@ -24,10 +23,10 @@ class ProfileAssets {
     final profiles = <RouteProfile>[];
     for (final id in wanted.isEmpty ? ids : wanted) {
       final source = await loader.loadString('assets/profiles/$id.json');
-      // Etykieta jest tekstem dla użytkownika, więc nadaje ją warstwa
-      // językowa aplikacji — rdzeń zna wyłącznie `id`.
-      profiles.add(
-          RouteProfile.fromJsonString(id, source, label: profileLabel(id)));
+      // Bez etykiety: nazwę profilu UI bierze z warstwy `text/` po `id`
+      // (`MessagePhrases.profileLabel`), bo język da się zmienić bez
+      // przeładowania profili.
+      profiles.add(RouteProfile.fromJsonString(id, source));
     }
     return profiles;
   }

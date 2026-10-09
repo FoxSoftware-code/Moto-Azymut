@@ -13,10 +13,11 @@ class GroupInvites {
   /// siedzą we fragmencie (`#`), więc nie trafiają ani do logu, ani do
   /// nagłówka `Referer`. Kto zna link, ten jest w grupie — i dlatego link ma
   /// termin ważności.
-  Future<void> share(GroupInvite invite) async {
+  /// [subject] — temat wiadomości, gdy zaproszenie nie niesie nazwy.
+  Future<void> share(GroupInvite invite, {String subject = 'moto-router'}) async {
     await Share.share(
       invite.toUri().toString(),
-      subject: invite.name ?? 'Jazda w grupie',
+      subject: invite.name ?? subject,
     );
   }
 }

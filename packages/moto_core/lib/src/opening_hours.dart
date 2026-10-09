@@ -8,12 +8,6 @@ abstract final class OpeningHours {
     if (rules.isEmpty) return true;
     return rules.any((r) => r.matches(when));
   }
-
-  static String? closedUntilMessage(String? raw, DateTime when) {
-    if (raw == null || raw.trim().isEmpty) return null;
-    if (isOpen(raw, when)) return null;
-    return 'Zamknięte teraz ($raw)';
-  }
 }
 
 class _Rule {

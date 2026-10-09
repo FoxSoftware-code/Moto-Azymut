@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:moto_router/l10n/app_localizations.dart';
 
 import '../data/http_transport_impl.dart';
 import '../data/instance_compatibility.dart';
 import '../data/instance_config.dart';
-import '../text/pl_phrases.dart';
+import '../text/phrases.dart';
 import '../ui/ui.dart';
 
 /// Podanie adresu instancji. Pierwszy ekran przy starcie i jedyne miejsce,
@@ -43,7 +44,8 @@ class _InstancePageState extends State<InstancePage> {
   late final TextEditingController _controller =
       TextEditingController(text: widget.initialUrl?.toString() ?? '');
   bool _busy = false;
-  String? _error;
+  /// Komunikat jako przepis — zdanie powstaje w `build`, w bieżącym języku.
+  String Function(AppLocalizations l)? _error;
   InstanceConfig? _probed;
 
   @override
@@ -52,20 +54,16 @@ class _InstancePageState extends State<InstancePage> {
     super.dispose();
   }
 
-  String? _compatibilityBanner(InstanceConfig config) =>
-      switch (InstanceCompatibility(config).status) {
-        ApiCompatibility.serverTooOld =>
-          PlStatusPhrases.instanceOlderThanApp,
-        ApiCompatibility.appTooOld => PlStatusPhrases.appOlderThanInstance,
-        ApiCompatibility.compatible => null,
-      };
+  String? _compatibilityBanner(InstanceConfig config) => Phrases.of(context)
+      .status
+      .compatibility(InstanceCompatibility(config).status);
 
   Future<void> _probe() async {
     final raw = _controller.text.trim();
     if (raw.isEmpty) return;
     var uri = Uri.tryParse(raw.startsWith('http') ? raw : 'http://$raw');
     if (uri == null || uri.host.isEmpty) {
-      setState(() => _error = 'To nie wygląda na adres instancji.');
+      setState(() => _error = (l) => l.instanceBadAddress);
       return;
     }
     uri = uri.replace(path: uri.path.replaceAll(RegExp(r'/+$'), ''));
@@ -86,7 +84,7 @@ class _InstancePageState extends State<InstancePage> {
       setState(() => _probed = config);
     } on Object catch (e) {
       if (!mounted) return;
-      setState(() => _error = 'Nie udało się połączyć: $e');
+      setState(() => _error = (l) => l.instanceConnectFailed('$e'));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -95,16 +93,18 @@ class _InstancePageState extends State<InstancePage> {
   @override
   Widget build(BuildContext context) {
     final probed = _probed;
+    final l = AppLocalizations.of(context);
+    final status = Phrases.of(context).status;
+    final error = _error?.call(l);
     return SettingsScaffold(
-      title: 'Instancja',
-      subtitle: 'Aplikacja nie ma domyślnego serwera — postaw własny '
-          '(docker compose) albo wpisz publiczny, któremu ufasz.',
+      title: l.instanceTitle,
+      subtitle: l.instanceSubtitle,
       children: [
         if (widget.note != null) ...[
           StatusBanner(
             tone: StatusTone.warning,
             message: widget.note!,
-            hint: 'Adres został zapamiętany — spróbuj połączyć się ponownie.',
+            hint: l.instanceRemembered,
           ),
           const SizedBox(height: MotoSpace.md),
         ],
@@ -116,8 +116,8 @@ class _InstancePageState extends State<InstancePage> {
                 controller: _controller,
                 keyboardType: TextInputType.url,
                 autocorrect: false,
-                decoration: const InputDecoration(
-                  labelText: 'Adres instancji',
+                decoration: InputDecoration(
+                  labelText: l.instanceAddress,
                   hintText: 'http://192.168.1.10:8080',
                 ),
                 onSubmitted: (_) => _probe(),
@@ -132,15 +132,14 @@ class _InstancePageState extends State<InstancePage> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.wifi_find),
-                label: Text(_busy ? 'Sprawdzam…' : 'Sprawdź połączenie'),
+                label: Text(_busy ? l.waypointChecking : l.instanceCheck),
               ),
-              if (_error != null) ...[
+              if (error != null) ...[
                 const SizedBox(height: MotoSpace.md),
                 StatusBanner(
                   tone: StatusTone.error,
-                  message: _error!,
-                  hint: 'Sprawdź adres i to, czy instancja odpowiada '
-                      'na /instance.json.',
+                  message: error,
+                  hint: l.instanceCheckHint,
                 ),
               ],
               if (widget.onUseCached != null) ...[
@@ -148,7 +147,7 @@ class _InstancePageState extends State<InstancePage> {
                 TextButton.icon(
                   onPressed: _busy ? null : widget.onUseCached,
                   icon: const Icon(Icons.cloud_off),
-                  label: const Text('Pracuj na zapamiętanej instancji'),
+                  label: Text(l.instanceUseCached),
                 ),
               ],
             ],
@@ -178,23 +177,23 @@ class _InstancePageState extends State<InstancePage> {
                 children: [
                   InfoRow(
                     icon: Icons.public,
-                    text: 'Region: ${probed.region ?? 'nieznany'}',
+                    text: l.instanceRegion(probed.region ?? l.hazardSourceUnknown),
                   ),
                   // Data danych jest istotna produktowo: po niej widać,
                   // czy instancja jest utrzymywana.
                   InfoRow(
                     icon: Icons.event_outlined,
-                    text: 'Dane z dnia: '
-                        '${probed.dataBuilt ?? 'brak informacji'}',
+                    text: l.instanceDataDate(
+                        probed.dataBuilt ?? l.instanceNoInfo),
                   ),
                   InfoRow(
                     icon: Icons.privacy_tip_outlined,
-                    text: 'Deklaracja prywatności: '
-                        '${PlStatusPhrases.privacyModelLabel(probed.privacyModel)}',
+                    text: l.instancePrivacy(
+                        status.privacyModelLabel(probed.privacyModel)),
                   ),
                   InfoRow(
                     icon: Icons.sync_alt,
-                    text: PlStatusPhrases.apiVersionLine(
+                    text: status.apiVersionLine(
                       probed.apiVersion,
                       kClientApiVersion,
                     ),
@@ -229,7 +228,7 @@ class _InstancePageState extends State<InstancePage> {
                   const SizedBox(height: MotoSpace.md),
                   FilledButton(
                     onPressed: () => widget.onConnected(probed),
-                    child: const Text('Używaj tej instancji'),
+                    child: Text(l.instanceUse),
                   ),
                 ],
               ),

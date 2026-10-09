@@ -6,6 +6,7 @@ import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:moto_core/moto_core.dart';
+import 'package:moto_router/l10n/app_localizations.dart';
 
 import '../ui/ui.dart';
 import 'qr_decode.dart';
@@ -28,7 +29,8 @@ class GroupScannerPage extends StatefulWidget {
 
 class _GroupScannerPageState extends State<GroupScannerPage> {
   CameraController? _camera;
-  String? _blad;
+  /// Komunikat jako przepis — `initState` nie ma jeszcze dostępu do tekstów.
+  String Function(AppLocalizations l)? _blad;
   bool _zajete = false;
 
   /// Klatki lecą 30 razy na sekundę, a dekoder potrzebuje jednej na jakieś
@@ -47,7 +49,7 @@ class _GroupScannerPageState extends State<GroupScannerPage> {
     try {
       final dostepne = await (widget.cameras ?? availableCameras)();
       if (dostepne.isEmpty) {
-        setState(() => _blad = 'Ten telefon nie ma aparatu.');
+        setState(() => _blad = (l) => l.scanNoCamera);
         return;
       }
       final tylna = dostepne.firstWhere(
@@ -73,13 +75,11 @@ class _GroupScannerPageState extends State<GroupScannerPage> {
       setState(() => _camera = camera);
     } on CameraException catch (e) {
       setState(() => _blad = switch (e.code) {
-            'CameraAccessDenied' =>
-              'Bez dostępu do aparatu nie da się zeskanować kodu. '
-                  'Zaproszenie możesz wkleić linkiem.',
-            _ => 'Aparat nie wstał (${e.code}).',
+            'CameraAccessDenied' => (l) => l.scanCameraDenied,
+            _ => (l) => l.scanCameraFailed(e.code),
           });
     } on Object catch (e) {
-      setState(() => _blad = 'Aparat nie wstał ($e).');
+      setState(() => _blad = (l) => l.scanCameraFailed('$e'));
     }
   }
 
@@ -120,7 +120,7 @@ class _GroupScannerPageState extends State<GroupScannerPage> {
       // Kod odczytany, ale nie nasz. Mówimy o tym wprost, zamiast dalej
       // udawać, że nic nie widać — inaczej ktoś celuje w bilet parkingowy
       // przez minutę i myśli, że skaner nie działa.
-      setState(() => _blad = 'To nie jest zaproszenie do grupy.');
+      setState(() => _blad = (l) => l.scanNotInvite);
       return;
     }
     Navigator.of(context).pop(invite);
@@ -149,7 +149,7 @@ class _GroupScannerPageState extends State<GroupScannerPage> {
   Widget build(BuildContext context) {
     final camera = _camera;
     return Scaffold(
-      appBar: AppBar(title: const Text('Zeskanuj zaproszenie')),
+      appBar: AppBar(title: Text(AppLocalizations.of(context).scanTitle)),
       body: Stack(
         fit: StackFit.expand,
         children: [
@@ -174,17 +174,19 @@ class _GroupScannerPageState extends State<GroupScannerPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (_blad != null)
-                    StatusBanner(tone: StatusTone.warning, message: _blad!)
+                    StatusBanner(
+                        tone: StatusTone.warning,
+                        message: _blad!(AppLocalizations.of(context)))
                   else
-                    const StatusBanner(
+                    StatusBanner(
                       tone: StatusTone.info,
-                      message: 'Wyceluj w kod QR na cudzym ekranie.',
+                      message: AppLocalizations.of(context).scanAim,
                     ),
                   const SizedBox(height: MotoSpace.md),
                   FilledButton.tonalIcon(
                     onPressed: _wklej,
                     icon: const Icon(Icons.content_paste),
-                    label: const Text('Wklej link zamiast tego'),
+                    label: Text(AppLocalizations.of(context).scanPasteInstead),
                   ),
                 ],
               ),
@@ -224,7 +226,8 @@ class _WklejLink extends StatefulWidget {
 
 class _WklejLinkState extends State<_WklejLink> {
   final _pole = TextEditingController();
-  String? _blad;
+  /// Komunikat jako przepis — `initState` nie ma jeszcze dostępu do tekstów.
+  String Function(AppLocalizations l)? _blad;
 
   @override
   void dispose() {
@@ -235,7 +238,7 @@ class _WklejLinkState extends State<_WklejLink> {
   void _zatwierdz() {
     final invite = GroupInvite.tryParse(_pole.text);
     if (invite == null) {
-      setState(() => _blad = 'To nie wygląda na zaproszenie do grupy.');
+      setState(() => _blad = (l) => l.scanPasteInvalid);
       return;
     }
     Navigator.of(context).pop(invite);
@@ -243,23 +246,24 @@ class _WklejLinkState extends State<_WklejLink> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Wklej zaproszenie'),
+        title: Text(AppLocalizations.of(context).scanPasteTitle),
         content: TextField(
           controller: _pole,
           autofocus: true,
           maxLines: 3,
           decoration: InputDecoration(
             hintText: 'motorouter://grupa#…',
-            errorText: _blad,
+            errorText: _blad?.call(AppLocalizations.of(context)),
           ),
           onSubmitted: (_) => _zatwierdz(),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Anuluj'),
+            child: Text(AppLocalizations.of(context).actionCancel),
           ),
-          FilledButton(onPressed: _zatwierdz, child: const Text('Dołącz')),
+          FilledButton(
+              onPressed: _zatwierdz, child: Text(AppLocalizations.of(context).scanJoin)),
         ],
       );
 }

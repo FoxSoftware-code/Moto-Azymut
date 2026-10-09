@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:moto_core/moto_core.dart' as core;
 
-import '../../text/pl_phrases.dart';
+import '../../text/phrases.dart';
 
 import '../tokens.dart';
 
@@ -54,7 +54,7 @@ class HazardMarker extends StatelessWidget {
     );
     if (onTap == null) return marker;
     return Tooltip(
-      message: tooltip ?? const PlHazardPhrases().label(kind),
+      message: tooltip ?? Phrases.of(context).hazards.label(kind),
       child: GestureDetector(onTap: onTap, child: marker),
     );
   }

@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart' as core;
 import 'package:moto_router/src/data/instance_config.dart';
+import 'package:moto_router/src/data/instance_compatibility.dart';
 import 'package:moto_router/src/text/pl_phrases.dart';
 import 'package:moto_router/src/navigation/position_source.dart';
 import 'package:moto_router/src/planner/planner_model.dart';
 import 'package:moto_router/src/planner/planner_page.dart';
 import 'package:moto_router/src/settings/ai_page.dart';
+import 'l10n_helpers.dart';
 
 class _StubRouting with core.DefaultRouteAlternatives implements core.RoutingProvider {
   @override
@@ -107,6 +109,9 @@ Future<void> _pump(
   InstanceConfig? instance,
 }) async {
   await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
     home: PlannerPage(
       model: model,
       instance: instance ?? _instance,
@@ -127,7 +132,7 @@ void main() {
       routing: _StubRouting(),
       profiles: _profiles(),
       tripPlanner: null,
-      aiBlockReason: PlStatusPhrases.instanceOlderThanApp,
+      aiBlockReason: ApiCompatibility.serverTooOld,
     );
     await _pump(
       tester,
@@ -138,7 +143,10 @@ void main() {
       ),
     );
     expect(find.text('Zdaniem'), findsNothing);
-    expect(find.text(PlStatusPhrases.instanceOlderThanApp), findsOneWidget);
+    expect(
+        find.text(const PlStatusPhrases()
+            .compatibility(ApiCompatibility.serverTooOld)!),
+        findsOneWidget);
   });
 
   testWidgets('zdanie zamienia się w trasę przez miejsca z bazy',
@@ -199,6 +207,9 @@ void main() {
 
   testWidgets('ustawienia AI mówią, co wychodzi z telefonu', (tester) async {
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: AiPage(
         settings: const AiSettings(),
         onChanged: (_) {},
@@ -215,6 +226,9 @@ void main() {
   testWidgets('bez endpointu nie da się włączyć warstwy AI', (tester) async {
     var changes = 0;
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: AiPage(
         settings: const AiSettings(),
         onChanged: (_) => changes++,

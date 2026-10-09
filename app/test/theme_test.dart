@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_router/src/settings/appearance_page.dart';
 import 'package:moto_router/src/ui/ui.dart';
+import 'l10n_helpers.dart';
 
 /// Motyw jest jedyną rzeczą, którą widać na **każdym** ekranie, więc jego
 /// awaria nie jest awarią jednego widoku. Test pilnuje tego, co łatwo
@@ -61,6 +62,9 @@ void main() {
     ThemeMode? tryb;
 
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       theme: motoTheme(MotoPalette.ziemia, Brightness.light),
       home: AppearancePage(
         palette: MotoPalette.ziemia,

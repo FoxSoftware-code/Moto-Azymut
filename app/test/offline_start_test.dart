@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_router/main.dart';
 import 'package:moto_router/src/data/instance_config.dart';

@@ -47,11 +47,21 @@ z rdzenia jako **wartość z parametrami**, a zdanie powstaje w `app/lib/src/tex
 
 | rdzeń oddaje | zamiast | zdanie składa |
 |---|---|---|
-| `RoutingReason` (25 wariantów, `sealed`) | komunikatu w `RoutingException` | `routingMessage` |
-| `AiReason`, `TripNote` (`sealed`) | komunikatu w `AiException`, `List<String> notes` | `aiMessage`, `tripNote` |
+| `RoutingReason` (25 wariantów, `sealed`) | komunikatu w `RoutingException` | `MessagePhrases.routing` |
+| `AiReason`, `TripNote` (`sealed`) | komunikatu w `AiException`, `List<String> notes` | `MessagePhrases.ai`, `.tripNote` |
 | `Announcement` (`sealed`) | gotowego zdania z `NavigationSession` | `Phrases.announcement` |
-| `RouteNote`, `HazardKind`, `CoverageResult`, `GroupAlert` | getterów `.message` / etykiet | `routeNote`, `PlHazardPhrases`, `PlStatusPhrases` |
-| `RouteProfile.id` + `needsWarning` | polskich nazw profili | `profileLabel`, `profileWarning` |
+| `RouteNote`, `HazardKind`, `CoverageResult`, `GroupAlert` | getterów `.message` / etykiet | `MessagePhrases.routeNote`, `HazardPhrases`, `StatusPhrases` |
+| `RouteProfile.id` + `needsWarning` | polskich nazw profili | `MessagePhrases.profileLabel`, `.profileDescription`, `.profileWarning` |
+| `SolarClock.arrivesAfterDark` + `sunsetLocal` | `darknessWarning()` | `MessagePhrases.darkness` |
+| `WaypointKind`, `isAtPlace` | `waypointDisplayLabel`, „k. Łopuszno” | `MessagePhrases.waypointLabel`, `.nearPlace` |
+| `OpeningHours.isOpen` | `closedUntilMessage()` | `MessagePhrases.closedNow` |
+| `GpxImportException(GpxProblem)` | polskiego `FormatException` | ARB (`gpxEmpty`, `gpxNotGpx`…) |
+
+Ostatnie cztery wiersze to wycieki znalezione w fazie 7, przy dokładaniu
+drugiego języka: rdzeń składał tam gotowe polskie zdania, a angielski
+interfejs pokazywałby je bez zmian. Ta sama zasada obowiązuje warstwę danych
+aplikacji: `RegionStore.error` to `RegionError`, `GroupLinkState` niesie
+`GroupLinkProblem`, `TrackStore.save` oddaje `TrackStoreWarning`.
 
 `sealed` nie jest ozdobą: aplikacja tłumaczy przez `switch` po typie, więc
 **kompilator wyłapuje brakujące tłumaczenie**. Dołożenie powodu w rdzeniu bez
@@ -72,8 +82,8 @@ to, że zdania wróciły.
 - Treść pliku GPX (`Punkt pośredni`, opis trasy) — to zawartość pliku
   wymienianego z innymi programami, nie interfejs.
 - Prompt systemowy w `openai_provider.dart` — osobna sprawa: nie jest tekstem
-  UI, tylko instrukcją dla modelu, i musi dostać język użytkownika jako
-  **parametr**, a nie tłumaczenie.
+  UI, tylko instrukcją dla modelu. Język opisu trasy dostaje jako
+  **parametr** (`OpenAiCompatibleProvider.language`), a nie tłumaczenie.
 
 ### Mowa nawigacji nie idzie do ARB
 
@@ -86,8 +96,34 @@ regresją w podstawowym języku produktu — a ten generator powstał właśnie 
 
 Stąd `ManeuverPhrases` i `HazardPhrases`: interfejsy w `app/lib/src/text/`,
 implementacja per język w Darcie. Dwadzieścia zdań mowy na język kosztuje mniej
-niż utrata tej jakości. Dodanie języka to nowa klasa `*Phrases` **plus** plik
-ARB dla reszty interfejsu.
+niż utrata tej jakości.
+
+### Dwie warstwy tekstu
+
+| co | gdzie | dlaczego tam |
+|---|---|---|
+| statyczne napisy widgetów (przyciski, tytuły, podpowiedzi) | `app/lib/l10n/app_<język>.arb` → `AppLocalizations` | zwykłe tłumaczenie, ICU wystarcza; szablonem jest polski |
+| zdania z typów rdzenia, mowa nawigacji, stan grupy | `app/lib/src/text/<język>_phrases.dart` → `Phrases` | odmiana rzeczowników, wyczerpujący `switch` po typach rdzenia |
+
+Widget bierze `AppLocalizations.of(context)` i `Phrases.of(context)`. Modele
+nie znają `BuildContext`, więc trzymają komunikat jako **przepis**
+(`String Function(Phrases)`), a getter składa zdanie przy odczycie — po
+zmianie języka nawet wiszący już komunikat przerenderuje się w nowym.
+`Phrases` dla modeli (`PlannerModel`, `GroupController`) ustawia `main.dart`
+przy każdej zmianie języka; `NavigationController` dostaje je od ekranu jazdy
+przy przebudowie. Głos idzie za językiem: `Phrases.speechLocale` trafia do
+`TtsSpeaker.language`.
+
+Język: wymuszony w ustawieniach (`SettingsStore.languageCode`, ekran
+„Wygląd”) albo pierwszy obsługiwany z listy języków systemu; w jego braku
+**angielski**, nie polski — obcokrajowiec w Bieszczadach lepiej zrozumie
+angielski. Testy widgetowe chodzą po polsku (`test/flutter_test_config.dart`),
+angielski ma własny `l10n_test.dart`, który pilnuje też kompletności ARB
+i tego, że w angielskim nie zostało żadne polskie zdanie.
+
+Dodanie języka: `app_<język>.arb`, klasy `*Phrases` dla tego języka, wpis
+w `phrasesFor` i `supportedLocales`, wpis w `CFBundleLocalizations` (iOS).
+Szczegóły w `CONTRIBUTING.md`.
 
 ## Abstrakcje w Dart (nie omijać!)
 
@@ -320,15 +356,45 @@ padłoby „no such module: rtree” na czyimś telefonie, w terenie.
 Wbudowany `algorithm=round_trip` traktujemy jako fallback. Właściwy
 algorytm:
 
-1. `R = D / (2π) × k`, gdzie `k ≈ 0.65` — nadal wartość zgadnięta, ale
-   mierzalna: `packages/moto_core/tool/calibrate_loop.dart` liczy medianę
-   i p90 odchyłki od zadanego dystansu dla siatki `k` na żywej instancji
+1. `R = D / (2π) × k`, gdzie `k = 0.55` — **zmierzone**, patrz niżej
 2. 4–6 punktów na okręgu, losowy offset kąta startowego
-3. **snap wg wybranego trybu** (`LoopAnchors`) w promieniu 15 km
+3. **snap wg wybranego trybu** (`LoopAnchors`) w promieniu **R/2**,
+   w granicach 3–15 km
 4. routing przez punkty profilem `curvy`
 5. scoring: odchyłka dystansu, średnia krętość, udział dróg głównych,
    kara za powtórzone odcinki
 6. 15–20 kandydatów → **odsiew powyżej progu powtórek** → 3 najlepsze
+
+### Kalibracja `k` i promienia snapowania
+
+Pomiar z października 2026 (`packages/moto_core/tool/calibrate_loop.dart`,
+lokalna instancja ze świętokrzyskim): 6 startów w głębi województwa × pętle
+60/100/150 km × `k` od 0,30 do 0,90, 8 wariantów na pomiar, mierzony wariant,
+który użytkownik widzi jako pierwszy.
+
+| snap | najlepsze `k` | mediana odchyłki | p90 | uwagi |
+|---|---|---|---|---|
+| stały 15 km (do fazy 6) | 0,45 | 7,5% | 84% | p90 70–138% dla **każdego** `k` |
+| R/2, 3–15 km | 0,55 | 5,1% | 12,5% | znak przechodzi przez zero między 0,50 a 0,55 |
+| R/2, 3–15 km | 0,65 (stare) | 3,2% | 20,8% | |
+
+Najważniejszy wniosek nie dotyczy `k`, tylko snapu. Przy stałych 15 km
+i pętli 100 km (okrąg ~10 km) kotwica uciekała do krętego korytarza dalej od
+startu niż sam okrąg, więc `k` przestawał cokolwiek sterować, a co dziesiąta
+pętla wychodziła niemal dwa razy dłuższa od zamówionej. Skalowany snap
+przywraca zależność dystansu od `k` i przy okazji zmniejsza udział powtórek
+(mediana 17–19% zamiast 20–25%).
+
+Z kandydatów przy snapie skalowanym wybrane jest 0,55, a nie 0,65 z niższą
+medianą: dla kierowcy liczy się ogon. Pętla o 30 km za długa psuje dzień
+bardziej niż 3 km różnicy w typowym przypadku.
+
+Ograniczenia pomiaru: jedno województwo (bez prawdziwych gór i bez nizin
+północy), sześć pomiarów na komórkę, brak pętli 250 km (graf jednego
+województwa ich nie pomieści). Krótkie pętle (60 km) dalej przestrzeliwują
+o kilkanaście procent, a długie (150 km) lekko niedostrzeliwują. Jeśli
+powtórka na większym grafie to potwierdzi, następnym krokiem jest `k`
+zależne od dystansu, a nie jedna liczba.
 
 ### Czym obsadzamy okrąg (`LoopAnchors`)
 
@@ -584,6 +650,53 @@ ułożone nad mapą na rzecz jednej karty manewru — przy komplecie pasów
 mapie zostawało niecałe pół wysokości, co w izometrii znaczyło „widzisz
 drogę na sto metrów przed sobą”.
 
+### Układ poziomy (faza 8)
+
+Nawigacje motocyklowe z Androidem mają ekran szeroki i niski: 5" 800×480
+(533×320 dp), paski 1280×480 i 1920×720 (960×360 dp). Do tego telefon bokiem
+na uchwycie (~844×390 dp). Układ nakładkowy z pionu nie skaluje się tam
+w dół — karta manewru nad mapą i pasek pod nią zostawiały mapie kilka
+centymetrów wysokości.
+
+- **Decyduje rozmiar, nie orientacja systemu.** `MotoLayout.of(context)`
+  (`ui/layout_mode.dart`) daje układ poziomy, gdy ekran jest szerszy niż
+  wyższy **i** niższy niż 600 dp. Tablet w poziomie zostaje na zwykłym
+  układzie, bo ma miejsce; domyślne 800×600 testów widgetowych też —
+  stare testy nie zmieniły znaczenia.
+- **Ekran jazdy: panel z lewej, mapa w reszcie.** Panel (36% szerokości,
+  30% na paskach ≥ 2,2:1, zawsze 260–380 dp) niesie te same kawałki co
+  pion — kartę manewru w wersji `compact`, postęp, pasy ostrzeżeń
+  i grupy — a u dołu przypięty `_BottomBar(panel: true)`: statystyki
+  ściskane `FittedBox`em zamiast zawijane, prędkość, „Koniec”
+  i atrybucja ODbL. Górna część panelu przewija się, dół nie. Przyciski
+  (widok, wyciszenie, nagrywanie; zoom dopiero od 400 dp wysokości)
+  stoją przy prawej krawędzi mapy, powrót „Wróć do mnie” w jej lewym
+  dolnym rogu. Mapa ma własny `ClipRect`, więc izometria z zapasem
+  rysowania nie wylewa się pod panel.
+- **Wcięcie systemowe doliczane do panelu** (`MotoLayout.panelExtent`).
+  Telefon bokiem ma z lewej wyspę (~59 dp na iPhonie); liczone bez niej
+  `SafeArea` zjadała szerokość treści i podsumowanie trasy kurczyło się
+  do kilku pikseli. W kompaktowej karcie manewru dystans stoi obok glifu,
+  zdanie pod nimi w najwyżej dwóch liniach, a tarcza ograniczenia przeszła
+  do dolnego paska, obok prędkości.
+- **Planer: panel zamiast arkusza.** Zatrzaski `DraggableScrollableSheet`
+  liczone w ułamkach wysokości degenerują na 320 dp, więc w poziomie
+  ta sama treść (`PlannerSheet`) stoi w panelu z lewej i przewija się
+  sama. Pasek górny, chipy, legendy i kadr trasy (`_kadrPadding`)
+  zaczynają się za panelem. Kolumna przycisków mapy dostaje górną granicę
+  pod paskiem i zawija się `Wrap`em w drugą kolumnę, zamiast wjeżdżać
+  pod pasek.
+- **Orientacja jako ustawienie.** „Wygląd” → auto / poziomo / pionowo,
+  stosowane przez `SystemChrome.setPreferredOrientations` od startu
+  aplikacji. Na nawigacji albo uchwycie „Poziomo” blokuje obrót na
+  wyboju — zmiana całego układu w ruchu jest gorsza niż zły układ.
+
+Pozostałe ekrany (ustawienia, grupa, biblioteka) w poziomie tylko się
+nie łamią; arkusze modalne trzyma domyślny limit szerokości Material 3
+(640 dp). Testy: `layout_landscape_test.dart` (nawigacja, macierz
+czterech ekranów × dwie czcionki, wybór orientacji) i grupa „planer
+w poziomie” w `layout_phone_test.dart`.
+
 Komunikat, który jest **właściwością trasy** (poza pobranym regionem,
 policzone na telefonie, pętla bez korytarzy), zostaje na ekranie jako
 baner. SnackBar zostaje tam, gdzie mówi o zdarzeniu sprzed sekundy —
@@ -822,7 +935,9 @@ w środowisku open source.
 | 3 | Generator pętli, offline routing | **gotowe** — generator wpięty w UI (trzy warianty); korytarze **na urządzeniu**; cała warstwa Dart; `libvalhalla_ffi.so` z Valhalli ze źródeł (submoduł, arm64, 7,0 MB po strippingu) i `ValhallaFfiActor` w izolacie roboczej; kafle routingu w `build-data.sh`; na iOS `valhalla_ffi.xcframework` zbudowany i wlinkowany w aplikację (binarka Runnera 8,9 MB, cztery symbole na miejscu) — **kosztem progu iOS 16.4**, bo poniżej 16.3 Apple nie daje `std::to_chars`, którego wymaga `std::format` z Valhalli. **Nie uruchomione na fizycznym urządzeniu** |
 | 4 | Warstwa AI, udostępnianie tras linkiem | **gotowe** — planowanie zdaniem (`/ai` + `/poi`), link z planem, otwieranie linku z systemu |
 | 5 | Jazda w grupie, start prac nad iOS | **gotowe** — grupa po MQTT (ekran, znaczniki na obu mapach, alerty głosem, zaproszenie linkiem i kodem QR ze skanerem), pozycja przy zgaszonym ekranie na obu platformach; iOS ma komplet kanałów platformowych i buduje się w CI. **Nie sprawdzone na fizycznych urządzeniach** |
-| 6 | Braki w danych trasy | **gotowe** — przewyższenia offline z własnego rastra (`elevation_index.py`, ~0,8 MB na województwo, oczko 9″), udział dróg głównych offline z flagi `highway` manewrów, geokoder z numerami domów (za flagą) i odpornością na literówki, harness kalibracji `k` dla generatora pętli. **Sam pomiar `k` jeszcze nie wykonany** — wymaga żywej instancji |
+| 6 | Braki w danych trasy | **gotowe** — przewyższenia offline z własnego rastra (`elevation_index.py`, ~0,8 MB na województwo, oczko 9″), udział dróg głównych offline z flagi `highway` manewrów, geokoder z numerami domów (za flagą) i odpornością na literówki, harness kalibracji `k` dla generatora pętli |
+| 7 | Kalibracja pętli, drugi język | **gotowe** — `k` zmierzone (0,55) i snap skalowany z promieniem okręgu (p90 odchyłki dystansu z 83% do 12,5%); interfejs po angielsku: ARB dla widgetów, `En*Phrases` dla mowy i komunikatów, wybór języka w „Wyglądzie”, głos w języku interfejsu, język opisu AI jako parametr; rdzeń oczyszczony z ostatnich gotowych zdań. **Pomiar `k` tylko na świętokrzyskim, angielski bez korekty native speakera** |
+| 8 | Tryb poziomy | **gotowe** — `MotoLayout` z rozmiaru ekranu; ekran jazdy z panelem bocznym (karta manewru, postęp, ostrzeżenia, prędkość, „Koniec”, atrybucja) i przyciskami przy krawędzi mapy; planer z panelem zamiast arkusza; wybór orientacji w „Wyglądzie”. Testy na 533×320, 844×390, 960×360 i 1280×480 przy czcionce ×1,0 i ×1,3. **Nie sprawdzone na fizycznej nawigacji motocyklowej** |
 
 Generator pętli powstał wcześniej, niż zakładała kolejność faz: jest czystą
 logiką, więc dało się go napisać i przetestować razem z rdzeniem, bez

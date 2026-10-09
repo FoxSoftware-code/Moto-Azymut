@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:moto_core/moto_core.dart' as core;
+import 'package:moto_router/l10n/app_localizations.dart';
+
+import '../text/phrases.dart';
 
 import '../map/map_style.dart';
 import '../ui/ui.dart';
@@ -94,27 +97,32 @@ class PlannerTopBar extends StatelessWidget {
               children: [
                 Pill(
                   icon: Icons.moving,
-                  label: model.profile.label,
+                  label: Phrases.of(context)
+                      .messages
+                      .profileLabel(model.profile.id),
                   onTap: onOpenProfile,
                 ),
                 const SizedBox(width: MotoSpace.sm),
                 Pill(
                   icon: Icons.block,
                   label: model.avoid.isEmpty
-                      ? 'Unikaj'
-                      : 'Unikaj (${model.avoid.count})',
+                      ? AppLocalizations.of(context).pillAvoid
+                      : AppLocalizations.of(context).pillAvoidCount(model.avoid.count),
                   active: model.avoid.isNotEmpty,
                   onTap: onOpenAvoid,
                 ),
                 if (onLoop != null) ...[
                   const SizedBox(width: MotoSpace.sm),
-                  Pill(icon: Icons.loop, label: 'Pętla', onTap: onLoop!),
+                  Pill(
+                      icon: Icons.loop,
+                      label: AppLocalizations.of(context).actionLoop,
+                      onTap: onLoop!),
                 ],
                 if (onPlanWithAi != null) ...[
                   const SizedBox(width: MotoSpace.sm),
                   Pill(
                     icon: Icons.auto_awesome,
-                    label: 'Zdaniem',
+                    label: AppLocalizations.of(context).pillAi,
                     onTap: onPlanWithAi!,
                   ),
                 ],
@@ -123,8 +131,8 @@ class PlannerTopBar extends StatelessWidget {
                   Pill(
                     icon: Icons.groups,
                     label: groupCount == 0
-                        ? 'Grupa'
-                        : 'Grupa ($groupCount)',
+                        ? AppLocalizations.of(context).pillGroup
+                        : AppLocalizations.of(context).pillGroupCount(groupCount!),
                     active: true,
                     onTap: onOpenGroup!,
                   ),
@@ -192,8 +200,8 @@ class _PasekSzukania extends StatelessWidget {
                       Expanded(
                         child: Text(
                           available
-                              ? 'Szukaj miejsca'
-                              : 'Ta instancja nie ma wyszukiwarki',
+                              ? AppLocalizations.of(context).searchPlace
+                              : AppLocalizations.of(context).searchUnavailable,
                           style: TextStyle(color: scheme.onSurface),
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -203,7 +211,7 @@ class _PasekSzukania extends StatelessWidget {
                         Chip(
                           visualDensity: VisualDensity.compact,
                           label: Text(
-                            'Offline',
+                            AppLocalizations.of(context).offlineChip,
                             style: Theme.of(context).textTheme.labelSmall,
                           ),
                           padding: EdgeInsets.zero,
@@ -220,7 +228,7 @@ class _PasekSzukania extends StatelessWidget {
           if (offline)
             IconButton(
               onPressed: reconnecting ? null : onReconnect,
-              tooltip: 'Połącz ponownie',
+              tooltip: AppLocalizations.of(context).reconnect,
               icon: reconnecting
                   ? const SizedBox(
                       width: 20,
@@ -278,9 +286,10 @@ class PlannerMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     return PopupMenuButton<void>(
       icon: const Icon(Icons.settings_outlined),
-      tooltip: 'Ustawienia',
+      tooltip: l.menuSettings,
       itemBuilder: (context) => [
         if (onEnforcementWarnings != null)
           PopupMenuItem<void>(
@@ -291,25 +300,25 @@ class PlannerMenu extends StatelessWidget {
                     ? Icons.check_box
                     : Icons.check_box_outline_blank),
                 const SizedBox(width: MotoSpace.md),
-                const Expanded(child: Text('Ostrzegaj o kontroli prędkości')),
+                Expanded(child: Text(l.menuEnforcementWarnings)),
               ],
             ),
           ),
         if (onOpenLibrary != null)
-          _pozycja(Icons.folder_outlined, 'Trasy i pliki', onOpenLibrary),
+          _pozycja(Icons.folder_outlined, l.menuLibrary, onOpenLibrary),
         if (onOpenTracks != null)
-          _pozycja(Icons.timeline, 'Nagrane przejazdy', onOpenTracks),
+          _pozycja(Icons.timeline, l.menuTracks, onOpenTracks),
         if (onOpenRegions != null)
-          _pozycja(Icons.download_for_offline_outlined, 'Regiony offline',
+          _pozycja(Icons.download_for_offline_outlined, l.menuRegions,
               onOpenRegions),
         if (onOpenOfflineRouting != null)
-          _pozycja(Icons.signal_cellular_off_outlined, 'Routing bez zasięgu',
+          _pozycja(Icons.signal_cellular_off_outlined, l.menuOfflineRouting,
               onOpenOfflineRouting),
         if (onOpenGroup != null)
-          _pozycja(Icons.groups_outlined, 'Jazda w grupie', onOpenGroup),
+          _pozycja(Icons.groups_outlined, l.menuGroup, onOpenGroup),
         if (onOpenAppearance != null)
-          _pozycja(Icons.palette_outlined, 'Wygląd', onOpenAppearance),
-        _pozycja(Icons.dns_outlined, 'Zmień instancję', onOpenInstance),
+          _pozycja(Icons.palette_outlined, l.appearanceTitle, onOpenAppearance),
+        _pozycja(Icons.dns_outlined, l.menuInstance, onOpenInstance),
       ],
     );
   }
@@ -362,8 +371,8 @@ class WaypointPin extends StatelessWidget {
       builder: (context, t, child) => Transform.scale(scale: t, child: child),
       child: Tooltip(
         message: moving
-            ? 'Dotknij mapy, by przenieść ten punkt'
-            : 'Dotknij, by zobaczyć punkt',
+            ? AppLocalizations.of(context).waypointPinMoving
+            : AppLocalizations.of(context).waypointPinTap,
         child: GestureDetector(
           onTap: onTap,
           child: DecoratedBox(
@@ -427,7 +436,15 @@ class _CurvyLegendState extends State<CurvyLegend> {
                         children: [
                           _BandSwatch(color: band.color),
                           const SizedBox(width: MotoSpace.sm),
-                          Text(band.label,
+                          Text(
+                              switch (band.level) {
+                                CurvyLevel.high =>
+                                  AppLocalizations.of(context).curvyHigh,
+                                CurvyLevel.medium =>
+                                  AppLocalizations.of(context).curvyMedium,
+                                CurvyLevel.low =>
+                                  AppLocalizations.of(context).curvyLow,
+                              },
                               style: Theme.of(context).textTheme.labelSmall),
                         ],
                       ),

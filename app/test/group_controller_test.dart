@@ -255,9 +255,10 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(transport.published, hasLength(1));
 
-    status.add(const GroupLinkState(false, 'nie ma zasiegu'));
+    status.add(const GroupLinkState(false, GroupLinkProblem.disconnected));
     await Future<void>.delayed(Duration.zero);
-    expect(controller.linkMessage, 'nie ma zasiegu');
+    expect(controller.linkProblem, GroupLinkProblem.disconnected);
+    expect(controller.linkMessage, contains('Brak połączenia z grupą'));
 
     status.add(const GroupLinkState(true, null));
     await Future<void>.delayed(Duration.zero);

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' as fm;
 import 'package:moto_core/moto_core.dart' as core;
+import 'package:moto_router/l10n/app_localizations.dart';
 
 import '../data/instance_config.dart';
 import '../data/route_library_store.dart';
@@ -16,7 +17,7 @@ import 'explorer_layer.dart';
 import 'track_sheets.dart';
 import '../group/group_controller.dart';
 import '../map/map_style.dart';
-import '../text/pl_phrases.dart';
+import '../text/phrases.dart';
 import '../ui/ui.dart';
 import '../navigation/navigation_controller.dart';
 import '../navigation/navigation_page.dart';
@@ -216,10 +217,14 @@ class _PlannerPageState extends State<PlannerPage> {
   final DraggableScrollableController _sheet =
       DraggableScrollableController();
 
+  /// Przewijanie panelu bocznego w układzie poziomym (tam nie ma arkusza,
+  /// który dawałby własny kontroler).
+  final ScrollController _panelScroll = ScrollController();
+
   /// Trasa wychodzi poza pobrane regiony. Trzymane w stanie, bo komunikat
   /// ma zostać na ekranie do czasu, aż użytkownik coś z tym zrobi —
   /// wcześniej znikał SnackBarem po ośmiu sekundach.
-  String? _coverageWarning;
+  core.CoverageResult? _coverage;
 
   RouteExport get _export => widget.export;
 
@@ -324,6 +329,7 @@ class _PlannerPageState extends State<PlannerPage> {
     _detachExplorerLayer(widget.explorerLayer);
     _detachRecording(widget.trackRecording);
     _sheet.dispose();
+    _panelScroll.dispose();
     _sheetPixels.dispose();
     super.dispose();
   }
@@ -420,9 +426,9 @@ class _PlannerPageState extends State<PlannerPage> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
-        content: Text('Usunięto punkt ${index + 1}'),
+        content: Text(AppLocalizations.of(context).pointRemoved(index + 1)),
         action: SnackBarAction(
-          label: 'Cofnij',
+          label: AppLocalizations.of(context).actionUndo,
           onPressed: () => model.insertWaypoint(index, removed),
         ),
       ));
@@ -456,7 +462,7 @@ class _PlannerPageState extends State<PlannerPage> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
-          title: const Text('Zasięg baku'),
+          title: Text(AppLocalizations.of(context).fuelRangeTitle),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -466,23 +472,22 @@ class _PlannerPageState extends State<PlannerPage> {
                 min: 0,
                 max: 500,
                 divisions: 50,
-                label: km <= 0 ? 'wył.' : '${km.round()} km',
+                label: km <= 0
+                    ? AppLocalizations.of(context).fuelRangeOff
+                    : '${km.round()} km',
                 onChanged: (v) => setState(() => km = v),
               ),
-              const Text(
-                'Zero wyłącza ostrzeżenia. Inaczej sprawdzamy stacje '
-                'wzdłuż trasy.',
-              ),
+              Text(AppLocalizations.of(context).fuelRangeHint),
             ],
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('Anuluj'),
+              child: Text(AppLocalizations.of(context).actionCancel),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Zapisz'),
+              child: Text(AppLocalizations.of(context).actionSave),
             ),
           ],
         ),
@@ -524,9 +529,9 @@ class _PlannerPageState extends State<PlannerPage> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
-        content: Text('Przesunięto punkt ${index + 1}'),
+        content: Text(AppLocalizations.of(context).pointMoved(index + 1)),
         action: SnackBarAction(
-          label: 'Cofnij',
+          label: AppLocalizations.of(context).actionUndo,
           onPressed: () => model.moveWaypoint(index, before),
         ),
       ));
@@ -604,6 +609,12 @@ class _PlannerPageState extends State<PlannerPage> {
   /// nakładały się wtedy na siebie).
   EdgeInsets _kadrPadding(BuildContext context) {
     final height = MediaQuery.sizeOf(context).height;
+    if (_landscape) {
+      // Panel z lewej, przyciski mapy z prawej, pasek górny nad mapą.
+      final panel = MotoLayout.panelExtent(context);
+      final top = math.min(120.0, height * 0.3);
+      return EdgeInsets.fromLTRB(panel + 32, top, 72, 32);
+    }
     final sheet = math.max(_sheetPixels.value, _snaps(context).mid * height);
     final top = math.min(180.0, height * 0.2);
     // Marginesy nie mogą zjeść całego widoku: przy sumie większej niż
@@ -667,8 +678,8 @@ class _PlannerPageState extends State<PlannerPage> {
     if (fix == null) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(
-          content: Text('Brak pozycji — sprawdź zgodę na lokalizację i GPS.'),
+        ..showSnackBar(SnackBar(
+          content: Text(AppLocalizations.of(context).noPosition),
         ));
       return;
     }
@@ -722,21 +733,28 @@ class _PlannerPageState extends State<PlannerPage> {
   bool get _phoneLayout =>
       MediaQuery.sizeOf(context).shortestSide < 600;
 
+  bool get _landscape => MotoLayout.of(context).isLandscape;
+
+  /// Ile w poziomie zajmuje pasek górny (bez marginesu systemowego).
+  /// Pasek ma stałą wysokość — nie rośnie z czcionką, bo to rząd ikon.
+  static const double _topBarReserve = 104 + MotoSpace.sm;
+
   /// Pętla w stylu „wyjeżdżam sprzed domu i wracam pod dom”. Start bierzemy
   /// z GPS-u, a gdy go nie ma — z pierwszego postawionego punktu. Środek
   /// ekranu jest ostatecznością i wtedy trzeba to napisać wprost.
   Future<void> _planLoop() async {
     final waypoints = model.waypoints;
+    final l = AppLocalizations.of(context);
     final fallback = waypoints.isNotEmpty
-        ? (waypoints.first.position, 'pierwszy punkt')
-        : (_mapReady ? (_toCore(_map.camera.center), 'środek mapy') : null);
-    final source = _here != null ? (_here!, 'Twoja lokalizacja') : fallback;
+        ? (waypoints.first.position, l.loopStartFirstPoint)
+        : (_mapReady ? (_toCore(_map.camera.center), l.loopStartMapCenter) : null);
+    final source = _here != null ? (_here!, l.loopStartMyLocation) : fallback;
     if (source == null) return;
 
     final wybor = await showLoopSheet(
       context,
       startLabel: source.$2,
-      profileLabel: model.profile.label,
+      profileLabel: Phrases.of(context).messages.profileLabel(model.profile.id),
       initialAnchors: model.loopAnchors,
       corridorsAvailable: model.corridors != null,
       placesAvailable: model.places != null,
@@ -789,7 +807,7 @@ class _PlannerPageState extends State<PlannerPage> {
     if (widget.offlineRegions.isEmpty) return;
     final result =
         const core.RegionCoverage().check(route.points, widget.offlineRegions);
-    setState(() => _coverageWarning = PlStatusPhrases.coverage(result));
+    setState(() => _coverage = result);
   }
 
   /// Przeliczenie w trakcie jazdy: od bieżącej pozycji do mety, przez
@@ -818,11 +836,13 @@ class _PlannerPageState extends State<PlannerPage> {
     // czekanie na niego wstrzymywałoby wejście w nawigację, a `context`
     // poniżej musi być ten sam, co przed dotknięciem przycisku.
     unawaited(widget.backgroundLocation.setActive(true));
+    final phrases = Phrases.of(context);
     final controller = NavigationController(
       route: route,
       waypoints: model.waypoints,
       positions: widget.positions,
-      speaker: TtsSpeaker(),
+      phrases: phrases,
+      speaker: TtsSpeaker(language: phrases.speechLocale),
       onReroute: _reroute,
       hazards: _allowedHazards,
     );
@@ -857,7 +877,7 @@ class _PlannerPageState extends State<PlannerPage> {
     final prompt = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Zaplanuj zdaniem'),
+        title: Text(AppLocalizations.of(context).aiDialogTitle),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -867,16 +887,14 @@ class _PlannerPageState extends State<PlannerPage> {
               autofocus: true,
               maxLines: 3,
               minLines: 2,
-              decoration: const InputDecoration(
-                hintText: 'Kręta pętla 200 km z Kielc, zamki po drodze, '
-                    'bez ekspresówek',
+              decoration: InputDecoration(
+                hintText: AppLocalizations.of(context).aiDialogHint,
               ),
               onSubmitted: (v) => Navigator.of(context).pop(v),
             ),
             const SizedBox(height: 12),
             Text(
-              'Współrzędne biorą się z mapy miejsc, trasę liczy silnik. '
-              'Model układa tylko zamówienie i opis.',
+              AppLocalizations.of(context).aiDialogExplain,
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
@@ -884,11 +902,11 @@ class _PlannerPageState extends State<PlannerPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Anuluj'),
+            child: Text(AppLocalizations.of(context).actionCancel),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(controller.text),
-            child: const Text('Planuj'),
+            child: Text(AppLocalizations.of(context).aiDialogPlan),
           ),
         ],
       ),
@@ -928,16 +946,14 @@ class _PlannerPageState extends State<PlannerPage> {
           children: [
             ListTile(
               leading: const Icon(Icons.link),
-              title: const Text('Link do trasy'),
-              subtitle: const Text(
-                  'Punkty i ustawienia. Odbiorca liczy trasę u siebie.'),
+              title: Text(AppLocalizations.of(context).shareLinkTitle),
+              subtitle: Text(AppLocalizations.of(context).shareLinkSubtitle),
               onTap: () => Navigator.of(context).pop(_ShareKind.link),
             ),
             ListTile(
               leading: const Icon(Icons.description_outlined),
-              title: const Text('Plik GPX'),
-              subtitle: const Text(
-                  'Gotowa geometria dla innej nawigacji i komputera pokładowego.'),
+              title: Text(AppLocalizations.of(context).shareGpxTitle),
+              subtitle: Text(AppLocalizations.of(context).shareGpxSubtitle),
               onTap: () => Navigator.of(context).pop(_ShareKind.gpx),
             ),
           ],
@@ -965,24 +981,24 @@ class _PlannerPageState extends State<PlannerPage> {
     final text = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Otwórz link z trasą'),
+        title: Text(AppLocalizations.of(context).openLinkTitle),
         content: TextField(
           controller: controller,
           autofocus: true,
           maxLines: 3,
           minLines: 1,
-          decoration: const InputDecoration(
-            hintText: 'Wklej link albo całą wiadomość',
+          decoration: InputDecoration(
+            hintText: AppLocalizations.of(context).openLinkHint,
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Anuluj'),
+            child: Text(AppLocalizations.of(context).actionCancel),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(controller.text),
-            child: const Text('Otwórz'),
+            child: Text(AppLocalizations.of(context).actionOpen),
           ),
         ],
       ),
@@ -1030,8 +1046,8 @@ class _PlannerPageState extends State<PlannerPage> {
       unawaited(_revealSheet());
       _warnAboutCoverage(route);
     } else if (model.canRoute) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Trasa wczytana. Naciśnij „Przelicz”, jeśli chcesz ją odświeżyć.'),
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(AppLocalizations.of(context).routeLoaded),
       ));
     }
   }
@@ -1056,10 +1072,18 @@ class _PlannerPageState extends State<PlannerPage> {
       } else {
         model.applyGpxTrack(doc, importer: importer);
       }
-    } on FormatException catch (e) {
+    } on core.GpxImportException catch (e) {
       if (!mounted) return;
+      final l = AppLocalizations.of(context);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.message)),
+        SnackBar(
+          content: Text(switch (e.problem) {
+            core.GpxProblem.empty => l.gpxEmpty,
+            core.GpxProblem.notGpx => l.gpxNotGpx,
+            core.GpxProblem.noPoints => l.gpxNoPoints,
+            core.GpxProblem.tooFewPoints => l.gpxTooFewPoints,
+          }),
+        ),
       );
       return;
     }
@@ -1077,8 +1101,8 @@ class _PlannerPageState extends State<PlannerPage> {
       await _revealSheet();
       _warnAboutCoverage(model.route!);
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('GPX wczytany. Naciśnij „Przelicz”, jeśli to plan punktów.'),
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(AppLocalizations.of(context).gpxLoaded),
       ));
     }
   }
@@ -1101,8 +1125,8 @@ class _PlannerPageState extends State<PlannerPage> {
   void openSharedLink(String text) {
     final plan = core.SharedPlan.tryParse(text);
     if (plan == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('To nie jest link z trasą.'),
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(AppLocalizations.of(context).notRouteLink),
       ));
       return;
     }
@@ -1115,9 +1139,10 @@ class _PlannerPageState extends State<PlannerPage> {
     }
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(
-        plan.name == null
-            ? 'Trasa z linku: ${plan.waypoints.length} pkt. Naciśnij „Przelicz”.'
-            : '${plan.name}: ${plan.waypoints.length} pkt. Naciśnij „Przelicz”.',
+        AppLocalizations.of(context).linkPlanLoaded(
+          plan.name ?? AppLocalizations.of(context).linkPlanDefaultName,
+          plan.waypoints.length,
+        ),
       ),
     ));
   }
@@ -1136,10 +1161,15 @@ class _PlannerPageState extends State<PlannerPage> {
   /// przeciągnięciu**, więc do tego czasu notyfikator stoi na zerze. Same
   /// piksele nie wystarczą: nakładki muszą siedzieć nad arkuszem już
   /// w pierwszej klatce, zanim ktokolwiek go dotknie.
-  double _nadArkuszem(BuildContext context, double zNotyfikatora) => math.max(
-        zNotyfikatora,
-        _snaps(context).peek * MediaQuery.sizeOf(context).height,
-      );
+  ///
+  /// W poziomie arkusza nie ma (treść stoi w panelu z boku), więc nakładki
+  /// siadają przy dolnej krawędzi mapy.
+  double _nadArkuszem(BuildContext context, double zNotyfikatora) => _landscape
+      ? MediaQuery.paddingOf(context).bottom
+      : math.max(
+          zNotyfikatora,
+          _snaps(context).peek * MediaQuery.sizeOf(context).height,
+        );
 
   ({double peek, double mid, double full}) _snaps(BuildContext context) {
     final height = MediaQuery.sizeOf(context).height;
@@ -1213,7 +1243,68 @@ class _PlannerPageState extends State<PlannerPage> {
   @override
   Widget build(BuildContext context) {
     final route = model.route;
+    final l = AppLocalizations.of(context);
     final snaps = _snaps(context);
+    final landscape = _landscape;
+    // W poziomie panel stoi po lewej, więc wszystko, co pływa nad mapą,
+    // zaczyna się dopiero za nim.
+    final panel =
+        landscape ? MotoLayout.panelExtent(context) : 0.0;
+    // Jedna lista dla obu układów: w pionie kolumna, w poziomie `Wrap`.
+    final mapButtons = <Widget>[
+      if (widget.curvyStyle != null)
+        MapButton(
+          icon: Icons.multiline_chart,
+          tooltip: _curvyOn ? l.mapCurvyHide : l.mapCurvyShow,
+          selected: _curvyOn,
+          onPressed: () => widget.onCurvyMap?.call(!_curvyOn),
+        ),
+      if (widget.poiLayer != null)
+        MapButton(
+          icon: Icons.local_gas_station_outlined,
+          tooltip: _poiOn ? l.mapPoiHide : l.mapPoiShow,
+          selected: _poiOn,
+          onLongPress: _configurePoiLayer,
+          onPressed: () => widget.onPoiMap?.call(!_poiOn),
+        ),
+      if (widget.explorerLayer != null)
+        MapButton(
+          icon: Icons.explore_outlined,
+          tooltip: _explorerOn ? l.mapExplorerHide : l.mapExplorerShow,
+          selected: _explorerOn,
+          onPressed: () => widget.onExplorerMap?.call(!_explorerOn),
+        ),
+      if (route != null)
+        MapButton(
+          icon: Icons.block,
+          tooltip: _blockMode ? l.mapBlockActive : l.mapBlock,
+          selected: _blockMode,
+          onPressed: () => setState(() => _blockMode = !_blockMode),
+        ),
+      if (!_phoneLayout) ...[
+        MapButton(
+          icon: Icons.add,
+          tooltip: l.mapZoomIn,
+          onPressed: () => _zoom(1),
+        ),
+        MapButton(
+          icon: Icons.remove,
+          tooltip: l.mapZoomOut,
+          onPressed: () => _zoom(-1),
+        ),
+      ],
+      if (_mapRotation.abs() > 1)
+        MapButton(
+          icon: Icons.explore,
+          tooltip: l.mapNorthUp,
+          onPressed: _resetNorth,
+        ),
+      MapButton(
+        icon: _locating ? Icons.hourglass_top : Icons.my_location,
+        tooltip: l.mapShowMyLocation,
+        onPressed: _locating ? null : _locate,
+      ),
+    ];
     return Scaffold(
       // Klucze przy dzieciach stosu nie są ozdobą: bez nich warunkowy chip
       // „Liczę…”, wstawiony przed arkuszem, przesuwa indeksy — Flutter
@@ -1232,83 +1323,35 @@ class _PlannerPageState extends State<PlannerPage> {
             builder: (context, sheet, child) => AnimatedPositioned(
               duration: MotoMotion.fast,
               curve: MotoMotion.curve,
-              right: MotoSpace.md,
+              // Prawe wcięcie: telefon bokiem ma tam wyspę albo wycięcie,
+              // pod którym przyciski były nie do trafienia.
+              right: MotoSpace.md + MediaQuery.paddingOf(context).right,
+              // W poziomie kolumna ma górną granicę pod paskiem górnym —
+              // inaczej na 320 dp wysokości czwarty przycisk wchodził pod
+              // pasek. Przy braku miejsca `Wrap` zawija ją w drugą kolumnę.
+              top: landscape
+                  ? MediaQuery.paddingOf(context).top + _topBarReserve
+                  : null,
               bottom: _nadArkuszem(context, sheet) + MotoSpace.md,
               child: child!,
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (widget.curvyStyle != null) ...[
-                  MapButton(
-                    icon: Icons.multiline_chart,
-                    tooltip: _curvyOn
-                        ? 'Ukryj mapę krętości'
-                        : 'Pokaż mapę krętości',
-                    selected: _curvyOn,
-                    onPressed: () => widget.onCurvyMap?.call(!_curvyOn),
+            child: landscape
+                ? Wrap(
+                    direction: Axis.vertical,
+                    verticalDirection: VerticalDirection.up,
+                    spacing: MotoSpace.sm,
+                    runSpacing: MotoSpace.sm,
+                    children: mapButtons.reversed.toList(),
+                  )
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final (i, b) in mapButtons.indexed) ...[
+                        if (i > 0) const SizedBox(height: MotoSpace.sm),
+                        b,
+                      ],
+                    ],
                   ),
-                  const SizedBox(height: MotoSpace.sm),
-                ],
-                if (widget.poiLayer != null) ...[
-                  MapButton(
-                    icon: Icons.local_gas_station_outlined,
-                    tooltip: _poiOn ? 'Ukryj miejsca' : 'Pokaż miejsca',
-                    selected: _poiOn,
-                    onLongPress: _configurePoiLayer,
-                    onPressed: () => widget.onPoiMap?.call(!_poiOn),
-                  ),
-                  const SizedBox(height: MotoSpace.sm),
-                ],
-                if (widget.explorerLayer != null) ...[
-                  MapButton(
-                    icon: Icons.explore_outlined,
-                    tooltip: _explorerOn ? 'Ukryj Odkrywcę' : 'Pokaż Odkrywcę',
-                    selected: _explorerOn,
-                    onPressed: () => widget.onExplorerMap?.call(!_explorerOn),
-                  ),
-                  const SizedBox(height: MotoSpace.sm),
-                ],
-                if (route != null) ...[
-                  MapButton(
-                    icon: Icons.block,
-                    tooltip: _blockMode
-                        ? 'Dotknij trasy, by ją ominąć'
-                        : 'Blokuj odcinek trasy',
-                    selected: _blockMode,
-                    onPressed: () => setState(() => _blockMode = !_blockMode),
-                  ),
-                  const SizedBox(height: MotoSpace.sm),
-                ],
-                if (!_phoneLayout) ...[
-                  MapButton(
-                    icon: Icons.add,
-                    tooltip: 'Przybliż',
-                    onPressed: () => _zoom(1),
-                  ),
-                  const SizedBox(height: MotoSpace.sm),
-                  MapButton(
-                    icon: Icons.remove,
-                    tooltip: 'Oddal',
-                    onPressed: () => _zoom(-1),
-                  ),
-                  const SizedBox(height: MotoSpace.sm),
-                ],
-                if (_mapRotation.abs() > 1) ...[
-                  MapButton(
-                    icon: Icons.explore,
-                    tooltip: 'Północ u góry',
-                    onPressed: _resetNorth,
-                  ),
-                  const SizedBox(height: MotoSpace.sm),
-                ],
-                MapButton(
-                  icon: _locating ? Icons.hourglass_top : Icons.my_location,
-                  tooltip: 'Pokaż moją pozycję',
-                  onPressed: _locating ? null : _locate,
-                ),
-              ],
-            ),
           ),
 
           if (_curvyOn)
@@ -1316,7 +1359,7 @@ class _PlannerPageState extends State<PlannerPage> {
               key: const ValueKey('curvyLegend'),
               valueListenable: _sheetPixels,
               builder: (context, sheet, child) => Positioned(
-                left: MotoSpace.md,
+                left: panel + MotoSpace.md,
                 bottom: _nadArkuszem(context, sheet) + MotoSpace.md,
                 child: child!,
               ),
@@ -1328,7 +1371,7 @@ class _PlannerPageState extends State<PlannerPage> {
               key: const ValueKey('explorerLegend'),
               valueListenable: _sheetPixels,
               builder: (context, sheet, child) => Positioned(
-                left: MotoSpace.md,
+                left: panel + MotoSpace.md,
                 bottom: _nadArkuszem(context, sheet) +
                     MotoSpace.md +
                     (_curvyOn ? 44 : 0),
@@ -1342,15 +1385,15 @@ class _PlannerPageState extends State<PlannerPage> {
           if (widget.trackRecording?.isActive ?? false)
             Positioned(
               key: const ValueKey('recordingChip'),
-              top: MediaQuery.paddingOf(context).top + 120,
-              left: 0,
+              top: MediaQuery.paddingOf(context).top + (landscape ? 72 : 120),
+              left: panel,
               right: 0,
               child: Center(
                 child: ActionChip(
                   avatar: const Icon(Icons.fiber_manual_record, size: 16),
                   label: Text(
-                    'Nagrywanie… '
-                    '${(widget.trackRecording!.liveDistanceM / 1000).toStringAsFixed(1)} km',
+                    l.recordingChip((widget.trackRecording!.liveDistanceM / 1000)
+                        .toStringAsFixed(1)),
                   ),
                   backgroundColor:
                       Theme.of(context).colorScheme.errorContainer,
@@ -1362,10 +1405,12 @@ class _PlannerPageState extends State<PlannerPage> {
           Positioned(
             key: const ValueKey('topBar'),
             top: 0,
-            left: 0,
+            left: panel,
             right: 0,
             child: SafeArea(
               bottom: false,
+              // Lewe wcięcie już jest w szerokości panelu.
+              left: !landscape,
               child: PlannerTopBar(
                 model: model,
                 offline: widget.offline,
@@ -1382,7 +1427,10 @@ class _PlannerPageState extends State<PlannerPage> {
                 onOpenGroup: widget.onOpenGroup,
                 groupCount: widget.group?.riderCount,
                 onPlanWithAi: model.canPlanWithAi ? _planWithAi : null,
-                versionWarning: model.aiBlockReason,
+                versionWarning: switch (model.aiBlockReason) {
+                  final status? => Phrases.of(context).status.compatibility(status),
+                  null => null,
+                },
                 enforcementWarnings: widget.enforcementWarnings,
                 onEnforcementWarnings:
                     widget.hazards.isEmpty ? null : widget.onEnforcementWarnings,
@@ -1408,8 +1456,8 @@ class _PlannerPageState extends State<PlannerPage> {
           if (model.busy)
             Positioned(
               key: const ValueKey('busy'),
-              top: 160,
-              left: 0,
+              top: landscape ? 96 : 160,
+              left: panel,
               right: 0,
               child: Center(child: BusyChip(progress: model.loopProgress)),
             ),
@@ -1420,19 +1468,29 @@ class _PlannerPageState extends State<PlannerPage> {
           if (_movingIndex != null && !model.busy)
             Positioned(
               key: const ValueKey('movingHint'),
-              top: 150,
-              left: MotoSpace.md,
+              top: landscape ? 88 : 150,
+              left: panel + MotoSpace.md,
               right: MotoSpace.md,
               child: StatusBanner(
                 tone: StatusTone.info,
                 icon: Icons.open_with,
-                message: 'Przenoszę punkt ${_movingIndex! + 1}',
-                hint: 'Dotknij mapy w nowym miejscu.',
-                actionLabel: 'Anuluj',
+                message: l.movingPoint(_movingIndex! + 1),
+                hint: l.movingPointHint,
+                actionLabel: l.actionCancel,
                 onAction: () => setState(() => _movingIndex = null),
               ),
             ),
 
+          if (landscape)
+            Positioned(
+              key: const ValueKey('sidePanel'),
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: panel,
+              child: _sidePanel(context, route),
+            )
+          else
           Positioned.fill(
             key: const ValueKey('sheet'),
             // `LayoutBuilder`, bo `extent` z powiadomienia to **ułamek**
@@ -1481,41 +1539,7 @@ class _PlannerPageState extends State<PlannerPage> {
                         onDragEnd: _settleSheet,
                       ),
                       Expanded(
-                        child: PlannerSheet(
-                          model: model,
-                          scroll: scroll,
-                          attribution: widget.instance.attribution,
-                          hazardCount: _visibleHazardHits.length,
-                          onCalculate: _calculate,
-                          onOpenWaypoints: () => showWaypointSheet(context, model),
-                          onOpenHazards: _openRouteHazards,
-                          elevation: widget.elevation,
-                          onNavigate: route == null ? null : _startNavigation,
-                          onShare: route == null ? null : _share,
-                          onSearch: widget.geocoder == null ? null : _search,
-                          onLocate: _locating ? null : _locate,
-                          onLoop: _planLoop,
-                          onSelectVariant: _selectLoopVariant,
-                          coverageWarning: _coverageWarning,
-                          onOpenRegions: widget.onOpenRegions,
-                          onDismissCoverage: () =>
-                              setState(() => _coverageWarning = null),
-                          aiVisible: _aiCard,
-                          onCloseAi: () => setState(() => _aiCardClosed = true),
-                          onSelectAlternative: model.hasAlternatives
-                              ? _selectAlternative
-                              : null,
-                          fuelRangeKm: widget.fuelRangeKm,
-                          routePois: _poiOn
-                              ? widget.poiLayer?.pois ?? const []
-                              : const [],
-                          onClearBlocks: model.blockedAreas.isNotEmpty
-                              ? () {
-                                  model.clearBlockedAreas();
-                                  unawaited(_calculate());
-                                }
-                              : null,
-                        ),
+                        child: _plannerSheet(context, scroll, route),
                       ),
                     ],
                   ),
@@ -1528,6 +1552,69 @@ class _PlannerPageState extends State<PlannerPage> {
       ),
     );
   }
+
+  /// Treść arkusza — ta sama w arkuszu na dole (pion) i w panelu bocznym
+  /// (poziom). Różni się tylko kontener i to, kto daje `scroll`.
+  Widget _plannerSheet(
+          BuildContext context, ScrollController scroll, core.Route? route) =>
+      PlannerSheet(
+        model: model,
+        scroll: scroll,
+        sidePanel: _landscape,
+        attribution: widget.instance.attribution,
+        hazardCount: _visibleHazardHits.length,
+        onCalculate: _calculate,
+        onOpenWaypoints: () => showWaypointSheet(context, model),
+        onOpenHazards: _openRouteHazards,
+        elevation: widget.elevation,
+        onNavigate: route == null ? null : _startNavigation,
+        onShare: route == null ? null : _share,
+        onSearch: widget.geocoder == null ? null : _search,
+        onLocate: _locating ? null : _locate,
+        onLoop: _planLoop,
+        onSelectVariant: _selectLoopVariant,
+        coverageWarning: switch (_coverage) {
+          final c? => Phrases.of(context).status.coverage(c),
+          null => null,
+        },
+        onOpenRegions: widget.onOpenRegions,
+        onDismissCoverage: () => setState(() => _coverage = null),
+        aiVisible: _aiCard,
+        onCloseAi: () => setState(() => _aiCardClosed = true),
+        onSelectAlternative:
+            model.hasAlternatives ? _selectAlternative : null,
+        fuelRangeKm: widget.fuelRangeKm,
+        routePois: _poiOn ? widget.poiLayer?.pois ?? const [] : const [],
+        onClearBlocks: model.blockedAreas.isNotEmpty
+            ? () {
+                model.clearBlockedAreas();
+                unawaited(_calculate());
+              }
+            : null,
+      );
+
+  /// Panel boczny planera w układzie poziomym.
+  ///
+  /// Arkusz przeciągany z dołu nie ma sensu na 320 dp wysokości: zatrzaski
+  /// liczone w ułamkach ekranu degenerują (stan złożony zabiera pół ekranu,
+  /// a rozłożony całą mapę). W poziomie miejsce jest z boku, więc treść
+  /// arkusza stoi tam na stałe i przewija się sama.
+  Widget _sidePanel(BuildContext context, core.Route? route) => DecoratedBox(
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surface,
+          boxShadow: [
+            BoxShadow(
+              blurRadius: 16,
+              offset: const Offset(2, 0),
+              color: context.tokens.markerShadow.withValues(alpha: 0.18),
+            ),
+          ],
+        ),
+        child: SafeArea(
+          right: false,
+          child: _plannerSheet(context, _panelScroll, route),
+        ),
+      );
 
   Widget _mapArea(core.Route? route) {
     // Kafle idą za motywem aplikacji: w planerze ciemna mapa pod jasnym
@@ -1638,7 +1725,14 @@ class _PlannerPageState extends State<PlannerPage> {
     ];
   }
 
+  static String? _closedHint(String? hours, Phrases phrases) {
+    if (hours == null || hours.trim().isEmpty) return null;
+    if (core.OpeningHours.isOpen(hours, DateTime.now())) return null;
+    return phrases.messages.closedNow(hours);
+  }
+
   List<Marker> _markers(BuildContext context) {
+    final phrases = Phrases.of(context);
     final pois = _poiOn ? widget.poiLayer?.pois ?? const [] : const [];
     return [
       for (final poi in pois)
@@ -1649,10 +1743,7 @@ class _PlannerPageState extends State<PlannerPage> {
           child: PoiMarker(
             category: poi.category,
             label: poi.label,
-            closedHint: core.OpeningHours.closedUntilMessage(
-              poi.tags['opening_hours'],
-              DateTime.now(),
-            ),
+            closedHint: _closedHint(poi.tags['opening_hours'], phrases),
             onTap: () => model.addWaypoint(poi.position, name: poi.label),
           ),
         ),
@@ -1665,14 +1756,14 @@ class _PlannerPageState extends State<PlannerPage> {
             kind: hazard.kind,
             tooltip: hazard.name == null
                 ? null
-                : '${const PlHazardPhrases().label(hazard.kind)} — ${hazard.name}',
+                : '${phrases.hazards.label(hazard.kind)} — ${hazard.name}',
             onTap: () => showHazardSheet(
               context,
               hazard,
               attribution: widget.hazardAttribution,
               onAddWaypoint: () => model.addWaypoint(
                 hazard.position,
-                name: const PlHazardPhrases().label(hazard.kind),
+                name: phrases.hazards.label(hazard.kind),
               ),
             ),
           ),

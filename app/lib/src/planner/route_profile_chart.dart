@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:moto_router/l10n/app_localizations.dart';
 import 'package:moto_core/moto_core.dart' as core;
 
 import '../ui/ui.dart';
@@ -29,7 +30,7 @@ class RouteProfileCharts extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (elevSamples != null && elevSamples.length >= 2) ...[
-          Text('Profil wysokości', style: text.labelMedium),
+          Text(AppLocalizations.of(context).chartElevation, style: text.labelMedium),
           const SizedBox(height: MotoSpace.xs),
           SizedBox(
             height: 56,
@@ -43,7 +44,7 @@ class RouteProfileCharts extends StatelessWidget {
           const SizedBox(height: MotoSpace.md),
         ],
         if (curvature.length >= 2) ...[
-          Text('Profil krętości', style: text.labelMedium),
+          Text(AppLocalizations.of(context).chartCurviness, style: text.labelMedium),
           const SizedBox(height: MotoSpace.xs),
           SizedBox(
             height: 56,

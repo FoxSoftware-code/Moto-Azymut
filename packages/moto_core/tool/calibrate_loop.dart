@@ -2,13 +2,20 @@
 //
 // `R = D / (2π) × k`. Współczynnik zbija promień okręgu kotwic, bo drogi nie
 // biegną po okręgu — realna trasa jest dłuższa niż obwód. Wartość wyjściowa
-// 0.65 była zgadnięta; ten skrypt ją mierzy.
+// 0.65 była zgadnięta; ten skrypt ją zmierzył (dziś 0.55).
 //
 // Sposób pomiaru: dla każdego `k` z siatki liczymy pętle dla iloczynu
 // (starty × dystanse docelowe) i patrzymy na `deviation` najlepszego wariantu,
 // czyli |zmierzony − docelowy| / docelowy. Dobre `k` to takie, przy którym
 // mediana jest najniższa, a p90 nie odjeżdża — pojedyncza pętla może wypaść
 // źle z powodu topografii, więc średnia kłamałaby.
+//
+// Pomiar z 2026-10: snap skalowany, k = 0.55 (ARCHITECTURE.md → „Trasa
+// pętlowa”). Instancja z jednym województwem nie policzy 250 km, więc tam
+// trzeba podać własne starty i krótsze dystanse:
+//
+//     dart run tool/calibrate_loop.dart --instance http://localhost:8080 \
+//         --starts starts.csv --distances 60,100,150 --k-min 0.30
 //
 // Narzędzie odpalane RĘCZNIE na żywej instancji, jak `scripts/build-data.sh`.
 // Nie jest testem: potrzebuje sieci i liczy setki tras.
@@ -39,9 +46,10 @@ const _defaultStarts = <(String, LatLng)>[
 /// długa, więc jedno `k` musi obsłużyć oba końce zakresu.
 const _defaultDistancesKm = <int>[80, 150, 250];
 
-/// Siatka współczynników. Poniżej 0.50 pętla robi się ciasna i wraca tą samą
-/// drogą; powyżej 0.90 promień przekracza obwód i trasa systematycznie
-/// przestrzeliwuje cel.
+/// Domyślna siatka współczynników. Dolną granicę da się zejść niżej
+/// (`--k-min`): pierwszy pomiar na świętokrzyskim pokazał przestrzał już
+/// przy 0.50, więc założenie „poniżej 0.50 pętla wraca tą samą drogą” trzeba
+/// było sprawdzić, a nie przyjąć — stąd kolumna powtórek w tabeli.
 const _kMin = 0.50;
 const _kMax = 0.90;
 const _kStep = 0.05;
@@ -86,12 +94,18 @@ class _Sample {
     required this.start,
     required this.targetM,
     required this.actualM,
+    required this.repeatShare,
   });
 
   final double k;
   final String start;
   final int targetM;
   final double actualM;
+
+  /// Kara za ciasną pętlę: przy małym `k` dystans się zgadza, bo trasa
+  /// jedzie tam i z powrotem tą samą drogą. Bez tej kolumny kalibracja
+  /// nagrodziłaby właśnie to.
+  final double repeatShare;
 
   double get deviation => (actualM - targetM).abs() / targetM;
   double get signed => (actualM - targetM) / targetM;
@@ -142,6 +156,9 @@ Future<void> main(List<String> args) async {
       '  --starts <plik>    CSV "nazwa,lat,lon"; bez tego wbudowana szóstka\n'
       '  --distances <lista> kilometry po przecinku, domyślnie 80,150,250\n'
       '  --candidates <n>   wariantów na pomiar, domyślnie 8 (produkcja: 16)\n'
+      '  --k-min <x> --k-max <x>  zakres siatki k, domyślnie 0.50..0.90\n'
+      '  --snap <m>         stały promień snapowania w metrach (np. 15000,\n'
+      '                     jak do fazy 6); domyślnie skalowany jak w produkcji\n'
       '  --csv <plik>       zapis surowych pomiarów\n',
     );
     return;
@@ -184,8 +201,12 @@ Future<void> main(List<String> args) async {
     transport: transport,
   );
 
+  final kMin = double.parse(_option(args, 'k-min') ?? '$_kMin');
+  final kMax = double.parse(_option(args, 'k-max') ?? '$_kMax');
+  final snapOption = _option(args, 'snap');
+
   final ks = <double>[];
-  for (var k = _kMin; k <= _kMax + 1e-9; k += _kStep) {
+  for (var k = kMin; k <= kMax + 1e-9; k += _kStep) {
     ks.add(double.parse(k.toStringAsFixed(2)));
   }
 
@@ -193,7 +214,8 @@ Future<void> main(List<String> args) async {
   stdout.writeln(
     'Kalibracja: ${ks.length} wartości k × ${starts.length} startów × '
     '${distancesKm.length} dystansów = $total pomiarów, '
-    '$candidateCount wariantów każdy. Profil: $profileId.',
+    '$candidateCount wariantów każdy. Profil: $profileId. '
+    'Snap: ${snapOption ?? 'skalowany'}.',
   );
 
   final samples = <_Sample>[];
@@ -201,15 +223,19 @@ Future<void> main(List<String> args) async {
   var done = 0;
 
   for (final k in ks) {
-    final planner = LoopPlanner(
-      routing: routing,
-      corridors: corridors,
-      circleFactor: k,
-      candidateCount: candidateCount,
-    );
     for (final (name, start) in starts) {
       for (final km in distancesKm) {
         final targetM = km * 1000;
+        final planner = LoopPlanner(
+          routing: routing,
+          corridors: corridors,
+          circleFactor: k,
+          candidateCount: candidateCount,
+          snapRadiusM: switch (snapOption) {
+            null || 'auto' => null,
+            final m => double.parse(m),
+          },
+        );
         done++;
         stdout.write('\r[$done/$total] k=$k $name ${km}km        ');
         try {
@@ -228,6 +254,7 @@ Future<void> main(List<String> args) async {
             start: name,
             targetM: targetM,
             actualM: results.first.route.distanceM,
+            repeatShare: results.first.score.repeatShare,
           ));
         } on Object catch (e) {
           failures.add('k=$k $name ${km}km: $e');
@@ -247,8 +274,10 @@ Future<void> main(List<String> args) async {
     return;
   }
 
-  stdout.writeln('\n     k  |  mediana  |    p90    |  śr. znak  |  n');
-  stdout.writeln('  -----+-----------+-----------+------------+-----');
+  stdout.writeln(
+      '\n     k  |  mediana  |    p90    |  śr. znak  | powtórki |  n');
+  stdout.writeln(
+      '  -----+-----------+-----------+------------+----------+-----');
   var best = ks.first;
   var bestMedian = double.infinity;
   for (final k in ks) {
@@ -259,6 +288,8 @@ Future<void> main(List<String> args) async {
     final p90 = _percentile(devs, 0.9);
     final signed =
         forK.map((s) => s.signed).reduce((a, b) => a + b) / forK.length;
+    final repeats = [for (final s in forK) s.repeatShare]..sort();
+    final repeatMedian = _percentile(repeats, 0.5);
     if (median < bestMedian) {
       bestMedian = median;
       best = k;
@@ -268,6 +299,7 @@ Future<void> main(List<String> args) async {
       '| ${(median * 100).toStringAsFixed(1).padLeft(7)}% '
       '| ${(p90 * 100).toStringAsFixed(1).padLeft(7)}% '
       '| ${(signed * 100).toStringAsFixed(1).padLeft(8)}% '
+      '| ${(repeatMedian * 100).toStringAsFixed(1).padLeft(6)}% '
       '| ${forK.length.toString().padLeft(3)}',
     );
   }
@@ -290,11 +322,12 @@ Future<void> main(List<String> args) async {
 
   final csvPath = _option(args, 'csv');
   if (csvPath != null) {
-    final sink = StringBuffer('k,start,target_m,actual_m,deviation\n');
+    final sink =
+        StringBuffer('k,start,target_m,actual_m,deviation,repeat_share\n');
     for (final s in samples) {
       sink.writeln(
         '${s.k},${s.start},${s.targetM},${s.actualM.round()},'
-        '${s.deviation.toStringAsFixed(4)}',
+        '${s.deviation.toStringAsFixed(4)},${s.repeatShare.toStringAsFixed(4)}',
       );
     }
     File(csvPath).writeAsStringSync(sink.toString());

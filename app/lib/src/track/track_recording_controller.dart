@@ -91,7 +91,7 @@ class TrackRecordingController extends ChangeNotifier {
       await backgroundLocation.setActive(false);
       _backgroundEnabled = false;
     }
-    String? warning;
+    TrackStoreWarning? warning;
     if (track != null) {
       warning = await store.save(track);
       onTrackSaved?.call();

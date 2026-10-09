@@ -19,6 +19,11 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # Teksty interfejsu z plików ARB (lib/l10n/). Wersję intl przypina
+  # flutter_localizations, stąd `any`.
+  flutter_localizations:
+    sdk: flutter
+  intl: any
 
   # Logika domenowa - bez Fluttera, testowalna bez emulatora.
   moto_core:
@@ -93,6 +98,10 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  # Zrzuty ekranu do README z prawdziwego symulatora
+  # (integration_test/screenshots_test.dart). Z SDK Fluttera, tylko dev.
+  integration_test:
+    sdk: flutter
   # Podmiana implementacji wakelocka w testach widgetowych.
   wakelock_plus_platform_interface: ^1.3.0
   # Test dekodera QR sam rysuje kod: `qr` buduje macierz, test zamienia ja
@@ -103,6 +112,8 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  # gen-l10n z l10n.yaml: AppLocalizations powstaje przy `flutter pub get`.
+  generate: true
   assets:
     # Profile sa wspoldzielone z serwerem i walidatorem w CI - aplikacja
     # czyta te same pliki, zamiast trzymac wlasna kopie.

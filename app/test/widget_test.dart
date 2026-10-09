@@ -13,9 +13,9 @@ import 'package:moto_router/src/navigation/position_source.dart';
 import 'package:moto_router/src/map/map_style.dart';
 import 'package:moto_router/src/planner/planner_overlays.dart';
 import 'package:moto_router/src/planner/planner_page.dart';
-import 'package:moto_router/src/text/routing_text.dart';
 import 'package:vector_map_tiles/vector_map_tiles.dart';
 import 'package:vector_tile_renderer/vector_tile_renderer.dart' as vtr;
+import 'l10n_helpers.dart';
 
 class _StubRouting with core.DefaultRouteAlternatives implements core.RoutingProvider {
   @override
@@ -75,14 +75,12 @@ class _SlowRouting extends _StubRouting {
 PlannerModel _model({core.RoutingProvider? routing}) => PlannerModel(
       routing: routing ?? _StubRouting(),
       profiles: [
-        // Etykieta jak w produkcji: rdzeń zna samo `id`, nazwę nadaje
-        // warstwa językowa (ProfileAssets robi dokładnie to samo).
+        // Jak w produkcji: rdzeń zna samo `id`, nazwę pokazuje warstwa
+        // językowa (`MessagePhrases.profileLabel`).
         core.RouteProfile.fromJsonString(
-            'curvy', '{"_comment":"c","distance_influence":15,"priority":[]}',
-            label: profileLabel('curvy')),
+            'curvy', '{"_comment":"c","distance_influence":15,"priority":[]}'),
         core.RouteProfile.fromJsonString(
-            'gravel', '{"_comment":"g","distance_influence":25,"priority":[]}',
-            label: profileLabel('gravel')),
+            'gravel', '{"_comment":"g","distance_influence":25,"priority":[]}'),
       ],
     );
 
@@ -95,6 +93,9 @@ void main() {
   testWidgets('planer startuje z podpowiedzią, a nie z pustym ekranem',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: PlannerPage(
           model: _model(),
           instance: _instance,
@@ -108,6 +109,9 @@ void main() {
   testWidgets('atrybucja OSM jest widoczna na mapie — wymóg ODbL',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: PlannerPage(
           model: _model(),
           instance: _instance,
@@ -128,6 +132,9 @@ void main() {
       ..addWaypoint(const core.LatLng(50.5, 20.5));
 
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: PlannerPage(
           model: model,
           instance: _instance,
@@ -151,6 +158,9 @@ void main() {
       ..addWaypoint(const core.LatLng(50.5, 20.5));
 
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: PlannerPage(
         model: model,
         instance: _instance,
@@ -178,6 +188,9 @@ void main() {
       ..addWaypoint(const core.LatLng(50.5, 20.5));
 
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: PlannerPage(
         model: model,
         instance: _instance,
@@ -202,6 +215,9 @@ void main() {
       ..addWaypoint(const core.LatLng(50, 20))
       ..addWaypoint(const core.LatLng(50.5, 20.5));
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: PlannerPage(
         model: model,
         instance: _instance,
@@ -220,6 +236,9 @@ void main() {
       (tester) async {
     final model = _model();
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: PlannerPage(
           model: model,
           instance: _instance,
@@ -234,6 +253,9 @@ void main() {
   testWidgets('pigułka krętości otwiera listę profili z opisem', (tester) async {
     final model = _model();
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: PlannerPage(
         model: model,
         instance: _instance,
@@ -260,6 +282,9 @@ void main() {
       ..addWaypoint(const core.LatLng(50.2, 20.2));
 
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: PlannerPage(
         model: model,
         instance: _instance,
@@ -281,6 +306,9 @@ void main() {
   testWidgets('zakazy widać na pigułce, bez otwierania panelu', (tester) async {
     final model = _model();
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: PlannerPage(
         model: model,
         instance: _instance,
@@ -307,6 +335,9 @@ void main() {
     // sklada petle ze zwyklych zapytan o trase, wiec zdolnosc silnika
     // przestala byc warunkiem - a przycisk przestal znikac.
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: PlannerPage(
         model: _model(),
         instance: _instance,
@@ -335,6 +366,9 @@ void main() {
       {List<core.Hazard> hazards = const [],
       bool enforcementWarnings = true}) async {
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: PlannerPage(
         model: model,
         instance: _instance,
@@ -353,6 +387,9 @@ void main() {
       ..addWaypoint(const core.LatLng(50, 20))
       ..addWaypoint(const core.LatLng(50.1, 20.1));
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: PlannerPage(
         model: model,
         instance: _instance,
@@ -388,6 +425,9 @@ void main() {
       ..addWaypoint(const core.LatLng(50, 20))
       ..addWaypoint(const core.LatLng(50.1, 20.1));
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: PlannerPage(
         model: model,
         instance: _instance,
@@ -401,6 +441,9 @@ void main() {
 
   testWidgets('arkusz pętli ma presety dystansu', (tester) async {
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: PlannerPage(
         model: _model(),
         instance: _instance,
@@ -423,6 +466,9 @@ void main() {
       ..addWaypoint(const core.LatLng(50.1, 20.1));
 
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: PlannerPage(
         model: model,
         instance: _instance,
@@ -457,6 +503,9 @@ void main() {
   testWidgets('przełącznik ostrzeżeń siedzi pod zębatką', (tester) async {
     bool? toggled;
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: PlannerPage(
         model: _model(),
         instance: _instance,
@@ -477,6 +526,9 @@ void main() {
 
   testWidgets('instancja bez warstwy nie obiecuje ostrzeżeń', (tester) async {
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: PlannerPage(
         model: _model(),
         instance: _instance,
@@ -519,6 +571,9 @@ void main() {
   group('punkt trasy pod palcem', () {
     Future<void> zPunktami(WidgetTester tester, PlannerModel model) async {
       await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
         home: PlannerPage(
           model: model,
           instance: _instance,
@@ -631,6 +686,9 @@ void main() {
   testWidgets('bez geokodera pasek wyszukiwania mówi to wprost',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: PlannerPage(
         model: _model(),
         instance: _instance,
@@ -644,6 +702,9 @@ void main() {
   testWidgets('wyszukane miejsce ląduje jako punkt trasy', (tester) async {
     final model = _model();
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: PlannerPage(
         model: model,
         instance: _instance,
@@ -672,6 +733,9 @@ void main() {
 
   testWidgets('brak wyników mówi o tym zamiast pustej listy', (tester) async {
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       home: PlannerPage(
         model: _model(),
         instance: _instance,
@@ -715,6 +779,9 @@ void main() {
         ..addWaypoint(const core.LatLng(50, 20))
         ..addWaypoint(const core.LatLng(50.1, 20.1));
       await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
         home: PlannerPage(
           model: model,
           instance: _instance,
@@ -736,6 +803,9 @@ void main() {
         ..addWaypoint(const core.LatLng(50, 20))
         ..addWaypoint(const core.LatLng(50.1, 20.1));
       await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
         home: PlannerPage(
           model: model,
           instance: _instance,
@@ -755,6 +825,9 @@ void main() {
         ..addWaypoint(const core.LatLng(50, 20))
         ..addWaypoint(const core.LatLng(50.1, 20.1));
       await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
         home: PlannerPage(
           model: model,
           instance: _instance,
@@ -770,6 +843,9 @@ void main() {
     testWidgets('wejście w regiony siedzi pod zębatką', (tester) async {
       var opened = false;
       await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
         home: PlannerPage(
           model: _model(),
           instance: _instance,
@@ -792,6 +868,9 @@ void main() {
     // bez tego mapa świeciła na biało pod ciemnym interfejsem.
     Future<String> pump(WidgetTester tester, Brightness brightness) async {
       await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
         theme: ThemeData(brightness: brightness),
         home: PlannerPage(
           model: _model(),
@@ -821,6 +900,9 @@ void main() {
     testWidgets('instancja bez tej warstwy nie pokazuje przełącznika',
         (tester) async {
       await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
         home: PlannerPage(
           model: _model(),
           instance: _instance,
@@ -834,6 +916,9 @@ void main() {
     testWidgets('przełącznik melduje zmianę na zewnątrz', (tester) async {
       bool? asked;
       await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
         home: PlannerPage(
           model: _model(),
           instance: _instance,
@@ -854,6 +939,9 @@ void main() {
     testWidgets('włączona warstwa tłumaczy swoje kolory po rozwinięciu',
         (tester) async {
       await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
         home: PlannerPage(
           model: _model(),
           instance: _instance,
@@ -870,8 +958,8 @@ void main() {
       expect(find.byType(CurvyLegend), findsOneWidget);
       await tester.tap(find.byType(CurvyLegend));
       await tester.pumpAndSettle();
-      for (final band in MapStyle.curvyLegend) {
-        expect(find.text(band.label), findsOneWidget);
+      for (final label in ['bardzo kręte', 'kręte', 'lekko kręte']) {
+        expect(find.text(label), findsOneWidget);
       }
       expect(find.byTooltip('Ukryj mapę krętości'), findsOneWidget);
     });
@@ -888,6 +976,9 @@ void main() {
       await model.calculate();
 
       await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
         home: PlannerPage(
           model: model,
           instance: _instance,
@@ -913,6 +1004,9 @@ void main() {
       await model.calculate();
 
       await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
         home: PlannerPage(
           model: model,
           instance: _instance,

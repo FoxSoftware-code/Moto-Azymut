@@ -17,6 +17,7 @@ export 'components/sheet_header.dart';
 export 'components/speed_limit_sign.dart';
 export 'components/stat.dart';
 export 'components/status_banner.dart';
+export 'layout_mode.dart';
 export 'palettes.dart';
 export 'settings_scaffold.dart';
 export 'theme.dart';

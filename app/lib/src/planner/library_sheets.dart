@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:moto_router/l10n/app_localizations.dart';
 import 'package:moto_core/moto_core.dart' as core;
 
 import '../data/route_library_store.dart';
@@ -18,21 +19,17 @@ Future<GpxImportMode?> showGpxImportSheet(BuildContext context) {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const SheetTitle('Import pliku GPX'),
+          SheetTitle(AppLocalizations.of(context).gpxImportTitle),
           ListTile(
             leading: const Icon(Icons.route_outlined),
-            title: const Text('Punkty trasy'),
-            subtitle: const Text(
-              'Wczytaj waypointy i przelicz trasę na swoim profilu.',
-            ),
+            title: Text(AppLocalizations.of(context).waypointsSheetTitle),
+            subtitle: Text(AppLocalizations.of(context).gpxImportPlanHint),
             onTap: () => Navigator.of(context).pop(GpxImportMode.plan),
           ),
           ListTile(
             leading: const Icon(Icons.timeline),
-            title: const Text('Ślad jak jest'),
-            subtitle: const Text(
-              'Nawiguj po geometrii z pliku — bez przeliczania silnikiem.',
-            ),
+            title: Text(AppLocalizations.of(context).gpxImportTrack),
+            subtitle: Text(AppLocalizations.of(context).gpxImportTrackHint),
             onTap: () => Navigator.of(context).pop(GpxImportMode.track),
           ),
         ],
@@ -114,22 +111,22 @@ class _RouteLibraryBodyState extends State<_RouteLibraryBody> {
     final name = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Zapisz trasę'),
+        title: Text(AppLocalizations.of(context).librarySaveTitle),
         content: TextField(
           controller: nameController,
           autofocus: true,
-          decoration: const InputDecoration(labelText: 'Nazwa'),
+          decoration: InputDecoration(labelText: AppLocalizations.of(context).nameLabel),
           onSubmitted: (v) => Navigator.of(context).pop(v.trim()),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Anuluj'),
+            child: Text(AppLocalizations.of(context).actionCancel),
           ),
           FilledButton(
             onPressed: () =>
                 Navigator.of(context).pop(nameController.text.trim()),
-            child: const Text('Zapisz'),
+            child: Text(AppLocalizations.of(context).actionSave),
           ),
         ],
       ),
@@ -145,7 +142,7 @@ class _RouteLibraryBodyState extends State<_RouteLibraryBody> {
     await _reload();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Trasa zapisana lokalnie.')),
+      SnackBar(content: Text(AppLocalizations.of(context).librarySaved)),
     );
   }
 
@@ -160,11 +157,12 @@ class _RouteLibraryBodyState extends State<_RouteLibraryBody> {
         if (!r.starred) r,
     ];
 
+    final l = AppLocalizations.of(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SheetTitle('Trasy i pliki'),
+        SheetTitle(l.menuLibrary),
         if (widget.onImportGpx != null || widget.onOpenLink != null)
           Wrap(
             spacing: MotoSpace.sm,
@@ -177,7 +175,7 @@ class _RouteLibraryBodyState extends State<_RouteLibraryBody> {
                     widget.onImportGpx!();
                   },
                   icon: const Icon(Icons.upload_file_outlined),
-                  label: const Text('Importuj GPX'),
+                  label: Text(l.libraryImportGpx),
                 ),
               if (widget.onOpenLink != null)
                 TextButton.icon(
@@ -186,7 +184,7 @@ class _RouteLibraryBodyState extends State<_RouteLibraryBody> {
                     widget.onOpenLink!();
                   },
                   icon: const Icon(Icons.link),
-                  label: const Text('Otwórz link'),
+                  label: Text(l.libraryOpenLink),
                 ),
             ],
           ),
@@ -196,7 +194,7 @@ class _RouteLibraryBodyState extends State<_RouteLibraryBody> {
             child: TextButton.icon(
               onPressed: widget.model.busy ? null : _saveCurrent,
               icon: const Icon(Icons.bookmark_add_outlined),
-              label: const Text('Zapisz bieżącą'),
+              label: Text(l.librarySaveCurrent),
             ),
           ),
         if (_loading)
@@ -205,16 +203,13 @@ class _RouteLibraryBodyState extends State<_RouteLibraryBody> {
             child: Center(child: CircularProgressIndicator()),
           )
         else if (_routes.isEmpty)
-          const Padding(
-            padding: EdgeInsets.all(MotoSpace.md),
-            child: Text(
-              'Tu pojawią się ostatnie trasy i te, które oznaczysz gwiazdką. '
-              'Wszystko zostaje na telefonie.',
-            ),
+          Padding(
+            padding: const EdgeInsets.all(MotoSpace.md),
+            child: Text(l.libraryEmpty),
           )
         else ...[
           if (starred.isNotEmpty) ...[
-            Text('Ulubione', style: Theme.of(context).textTheme.titleSmall),
+            Text(l.libraryStarred, style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: MotoSpace.sm),
             for (final route in starred) _RouteTile(
               route: route,
@@ -234,7 +229,7 @@ class _RouteLibraryBodyState extends State<_RouteLibraryBody> {
             const SizedBox(height: MotoSpace.md),
           ],
           if (recent.isNotEmpty) ...[
-            Text('Ostatnie', style: Theme.of(context).textTheme.titleSmall),
+            Text(l.libraryRecent, style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: MotoSpace.sm),
             ConstrainedBox(
               constraints: BoxConstraints(
@@ -286,9 +281,10 @@ class _RouteTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final date = route.savedAt.toLocal();
+    final l = AppLocalizations.of(context);
     final subtitle = [
-      '${route.waypoints.length} pkt',
-      if (route.hasGeometry) 'z geometrią',
+      l.libraryPoints(route.waypoints.length),
+      if (route.hasGeometry) l.libraryWithGeometry,
       '${date.day}.${date.month}.${date.year}',
     ].join(' · ');
     return ListTile(
@@ -305,12 +301,12 @@ class _RouteTile extends StatelessWidget {
               route.starred ? Icons.star : Icons.star_border,
               color: route.starred ? Colors.amber.shade700 : null,
             ),
-            tooltip: route.starred ? 'Usuń z ulubionych' : 'Dodaj do ulubionych',
+            tooltip: route.starred ? l.libraryUnstar : l.libraryStar,
           ),
           IconButton(
             onPressed: onDelete,
             icon: const Icon(Icons.delete_outline),
-            tooltip: 'Usuń',
+            tooltip: l.waypointDelete,
           ),
         ],
       ),
@@ -342,10 +338,9 @@ Future<void> showPoiLayerSheet(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const SheetTitle('Miejsca na mapie'),
+                  SheetTitle(AppLocalizations.of(context).poiSheetTitle),
                   Text(
-                    'Dane z instancji (OpenStreetMap). Bez konta, bez wysyłania '
-                    'Twojej trasy.',
+                    AppLocalizations.of(context).poiSheetHint,
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                   const SizedBox(height: MotoSpace.sm),
@@ -355,7 +350,7 @@ Future<void> showPoiLayerSheet(
                     children: [
                       for (final cat in categories)
                         FilterChip(
-                          label: Text(poiCategoryLabel(cat)),
+                          label: Text(poiCategoryLabel(AppLocalizations.of(context), cat)),
                           selected: current.contains(cat),
                           onSelected: (on) {
                             setState(() {

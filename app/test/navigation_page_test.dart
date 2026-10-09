@@ -12,6 +12,7 @@ import 'package:moto_router/src/navigation/position_source.dart';
 import 'package:moto_router/src/ui/ui.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:wakelock_plus_platform_interface/wakelock_plus_platform_interface.dart';
+import 'l10n_helpers.dart';
 
 /// Wakelock chodzi przez pigeon, wiec w tescie widgetowym rzuca. Podmiana
 /// implementacji platformowej jest tanszym seamem niz mockowanie kanalu.
@@ -106,6 +107,9 @@ void main() {
     double textScale = 1.0,
   }) async {
     await tester.pumpWidget(MaterialApp(
+        locale: testLocale,
+        localizationsDelegates: testDelegates,
+        supportedLocales: testLocales,
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context)
             .copyWith(textScaler: TextScaler.linear(textScale)),

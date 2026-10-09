@@ -152,8 +152,10 @@ class RegionStore extends ChangeNotifier {
   DownloadProgress? _progress;
   DownloadProgress? get progress => _progress;
 
-  String? _error;
-  String? get error => _error;
+  RegionError? _error;
+
+  /// Powód ostatniej porażki, bez tekstu — zdanie składa warstwa `text/`.
+  RegionError? get error => _error;
 
   bool _cancelled = false;
   bool get busy => _progress != null;
@@ -200,7 +202,7 @@ class RegionStore extends ChangeNotifier {
         if (kinds == null || kinds.contains(f.kind)) f,
     ];
     if (wanted.isEmpty) {
-      _error = 'Nie ma czego pobrać — instancja nie wystawia tych plików.';
+      _error = const RegionError(RegionErrorKind.nothingToDownload);
       notifyListeners();
       return false;
     }
@@ -244,7 +246,7 @@ class RegionStore extends ChangeNotifier {
           receivedBefore: receivedBefore,
         );
         if (_cancelled) {
-          _error = 'Pobieranie przerwane. Wznów, żeby dociągnąć resztę.';
+          _error = const RegionError(RegionErrorKind.interrupted);
           return false;
         }
         await _verify(kind: file.kind, target: target);
@@ -262,7 +264,7 @@ class RegionStore extends ChangeNotifier {
       await _saveManifest();
       return true;
     } on Object catch (e) {
-      _error = 'Nie udało się pobrać regionu: $e';
+      _error = RegionError(RegionErrorKind.failed, e);
       return false;
     } finally {
       _progress = null;
@@ -460,4 +462,16 @@ class RegionStore extends ChangeNotifier {
     _downloader.close();
     super.dispose();
   }
+}
+
+/// Rodzaj porażki przy pobieraniu regionu.
+enum RegionErrorKind { nothingToDownload, interrupted, failed }
+
+/// Porażka przy pobieraniu regionu. [detail] to wyjątek przy
+/// [RegionErrorKind.failed] — jedyny ślad po tym, co naprawdę poszło źle.
+class RegionError {
+  const RegionError(this.kind, [this.detail]);
+
+  final RegionErrorKind kind;
+  final Object? detail;
 }
