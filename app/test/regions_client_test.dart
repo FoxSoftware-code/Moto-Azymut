@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart' as core;
-import 'package:moto_router/src/data/instance_config.dart';
-import 'package:moto_router/src/data/regions_client.dart';
+import 'package:moto_azymut/src/data/instance_config.dart';
+import 'package:moto_azymut/src/data/regions_client.dart';
 
 /// Odpowiedź `scripts/regions_index.py` przycięta do pól, których używamy.
 const _body = '''

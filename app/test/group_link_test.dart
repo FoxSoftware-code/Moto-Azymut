@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart';
-import 'package:moto_router/src/data/incoming_links.dart';
+import 'package:moto_azymut/src/data/incoming_links.dart';
 
 final _invite = GroupInvite(
   broker: Uri.parse('ws://192.168.1.10:8080/mqtt'),

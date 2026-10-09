@@ -1,7 +1,7 @@
 {
   "version": 8,
   "id": "curvy-overlay",
-  "name": "moto-router curvy overlay",
+  "name": "moto-azymut curvy overlay",
   "metadata": {
     "version": "2",
     "comment": "Warstwa 'mapa kretosci' rysowana NAD mapa podstawowa. Kolorowane odcinki od z12 — ponizej szum zamiast czytelnej mapy."

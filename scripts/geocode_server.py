@@ -381,7 +381,7 @@ def _number(params, key, default, lo, hi):
 def make_handler(places):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
-        server_version = "moto-router-geocode"
+        server_version = "moto-azymut-geocode"
 
         def _send(self, status, payload):
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")

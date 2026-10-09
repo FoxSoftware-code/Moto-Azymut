@@ -1,4 +1,4 @@
-package org.motorouter.moto_router
+package pl.motoazymut.app
 
 import android.Manifest
 import android.content.Intent
@@ -27,10 +27,10 @@ import io.flutter.plugin.common.MethodChannel
  */
 class MainActivity : FlutterActivity() {
 
-    private val eventsChannel = "org.motorouter/location"
-    private val controlChannel = "org.motorouter/location_control"
-    private val linksChannel = "org.motorouter/links"
-    private val linkEventsChannel = "org.motorouter/links_events"
+    private val eventsChannel = "pl.motoazymut/location"
+    private val controlChannel = "pl.motoazymut/location_control"
+    private val linksChannel = "pl.motoazymut/links"
+    private val linkEventsChannel = "pl.motoazymut/links_events"
     private val permissionRequestCode = 4711
     private val notificationRequestCode = 4713
 

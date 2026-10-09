@@ -227,21 +227,21 @@ jobs:
       - name: Kanaly platformowe zgodne z Androidem
         run: |
           for kanal in \
-            org.motorouter/location \
-            org.motorouter/location_control \
-            org.motorouter/links \
-            org.motorouter/links_events
+            pl.motoazymut/location \
+            pl.motoazymut/location_control \
+            pl.motoazymut/links \
+            pl.motoazymut/links_events
           do
             grep -q "$kanal" app/ios/Runner/AppDelegate.swift \
               || { echo "brak kanalu $kanal po stronie iOS"; exit 1; }
-            grep -q "$kanal" app/android/app/src/main/kotlin/org/motorouter/moto_router/MainActivity.kt \
+            grep -q "$kanal" app/android/app/src/main/kotlin/pl/motoazymut/app/MainActivity.kt \
               || { echo "brak kanalu $kanal po stronie Androida"; exit 1; }
           done
 
       - name: Uprawnienia i schemat w Info.plist
         run: |
           plutil -lint app/ios/Runner/Info.plist
-          grep -q '<string>motorouter</string>' app/ios/Runner/Info.plist
+          grep -q '<string>motoazymut</string>' app/ios/Runner/Info.plist
           grep -q 'NSCameraUsageDescription' app/ios/Runner/Info.plist
           # Bez tego trybu pozycja gasnie razem z ekranem, a
           # allowsBackgroundLocationUpdates rzuca wyjatkiem w locie.

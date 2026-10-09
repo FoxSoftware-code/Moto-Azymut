@@ -1,9 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:moto_router/main.dart';
-import 'package:moto_router/src/data/instance_config.dart';
-import 'package:moto_router/src/data/settings_store.dart';
-import 'package:moto_router/src/planner/planner_page.dart';
-import 'package:moto_router/src/settings/instance_page.dart';
+import 'package:moto_azymut/main.dart';
+import 'package:moto_azymut/src/data/instance_config.dart';
+import 'package:moto_azymut/src/data/settings_store.dart';
+import 'package:moto_azymut/src/planner/planner_page.dart';
+import 'package:moto_azymut/src/settings/instance_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Start bez zasięgu.
@@ -28,7 +28,7 @@ void main() {
     });
     final settings = await SettingsStore.open();
 
-    await tester.pumpWidget(MotoRouterApp(settings: settings));
+    await tester.pumpWidget(MotoAzymutApp(settings: settings));
     await tester.pumpAndSettle();
 
     expect(find.byType(PlannerPage), findsOneWidget);
@@ -43,7 +43,7 @@ void main() {
     });
     final settings = await SettingsStore.open();
 
-    await tester.pumpWidget(MotoRouterApp(settings: settings));
+    await tester.pumpWidget(MotoAzymutApp(settings: settings));
     await tester.pumpAndSettle();
 
     expect(find.byType(InstancePage), findsOneWidget);

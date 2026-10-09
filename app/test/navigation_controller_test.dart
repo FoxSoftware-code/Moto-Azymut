@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart';
-import 'package:moto_router/src/navigation/navigation_controller.dart';
-import 'package:moto_router/src/navigation/position_source.dart';
+import 'package:moto_azymut/src/navigation/navigation_controller.dart';
+import 'package:moto_azymut/src/navigation/position_source.dart';
 
 class RecordingSpeaker implements Speaker {
   final List<String> said = [];

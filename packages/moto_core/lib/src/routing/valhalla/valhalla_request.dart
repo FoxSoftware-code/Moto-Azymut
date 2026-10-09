@@ -43,7 +43,7 @@ String buildRouteRequest({
     // Instrukcje są potrzebne: to z nich powstają manewry nawigacji.
     'directions_type': 'maneuvers',
     // Identyfikator trasy w odpowiedzi — ułatwia diagnostykę, nic nie kosztuje.
-    'id': 'moto-router',
+    'id': 'moto-azymut',
   });
 }
 

@@ -20,9 +20,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:moto_core/moto_core.dart' as core;
-import 'package:moto_router/main.dart';
-import 'package:moto_router/src/data/incoming_links.dart';
-import 'package:moto_router/src/data/settings_store.dart';
+import 'package:moto_azymut/main.dart';
+import 'package:moto_azymut/src/data/incoming_links.dart';
+import 'package:moto_azymut/src/data/settings_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _instance = String.fromEnvironment(
@@ -93,7 +93,7 @@ void main() {
     await prefs.setBool('curvy_map', true);
     final settings = await SettingsStore.open();
 
-    await tester.pumpWidget(MotoRouterApp(
+    await tester.pumpWidget(MotoAzymutApp(
       settings: settings,
       incomingLinks: StreamIncomingLinks(
         const Stream<String>.empty(),

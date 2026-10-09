@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/moto-router/schemas/offline_profile.schema.json",
-  "title": "moto-router offline route profile",
+  "$id": "https://github.com/FoxSoftware-code/Moto-Azymut/schemas/offline_profile.schema.json",
+  "title": "Moto Azymut offline route profile",
   "description": "Odpowiednik profilu z profiles/ dla silnika dzialajacego NA TELEFONIE (Valhalla). Osobny plik, a nie dodatkowe klucze w profiles/*.json, bo tamten plik jest wysylany do GraphHoppera doslownie jako `custom_model`. To NIE jest tlumaczenie profilu, tylko przyblizenie: Valhalla nie ma encoded value `curvature` ani jezyka kosztow, wiec kretosc bierze sie z bazy korytarzy wstrzykiwanej jako punkty posrednie.",
   "type": "object",
   "additionalProperties": false,

@@ -1,4 +1,4 @@
-name: moto_router
+name: moto_azymut
 description: Planer i nawigacja tras motocyklowych. Kręte drogi, dane z OSM, bez kont.
 publish_to: none
 version: 0.1.0+1

@@ -3,12 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart' as core;
-import 'package:moto_router/src/data/instance_config.dart';
-import 'package:moto_router/src/data/route_library_store.dart';
-import 'package:moto_router/src/navigation/position_source.dart';
-import 'package:moto_router/src/planner/planner_model.dart';
-import 'package:moto_router/src/planner/planner_page.dart';
-import 'package:moto_router/src/planner/route_export.dart';
+import 'package:moto_azymut/src/data/instance_config.dart';
+import 'package:moto_azymut/src/data/route_library_store.dart';
+import 'package:moto_azymut/src/navigation/position_source.dart';
+import 'package:moto_azymut/src/planner/planner_model.dart';
+import 'package:moto_azymut/src/planner/planner_page.dart';
+import 'package:moto_azymut/src/planner/route_export.dart';
 import 'l10n_helpers.dart';
 
 class _StubRouting with core.DefaultRouteAlternatives implements core.RoutingProvider {

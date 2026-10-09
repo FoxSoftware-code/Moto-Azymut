@@ -3,7 +3,7 @@ import 'package:moto_core/moto_core.dart';
 
 /// Czy ten link jest zaproszeniem do grupy, a nie planem trasy.
 ///
-/// Oba rodzaje linków mają ten sam schemat (`motorouter://`) i oba wożą
+/// Oba rodzaje linków mają ten sam schemat (`motoazymut://`) i oba wożą
 /// base64 we fragmencie — różni je **wyłącznie host**. Rozstrzygamy więc po
 /// nim, a nie po tym, który parser się zgodzi: `GroupInvite._extractPayload`
 /// przyjmuje dowolny `schemat://…#ładunek` i dziś odrzuca plan trasy tylko
@@ -36,8 +36,8 @@ abstract class IncomingLinks {
 class PlatformIncomingLinks implements IncomingLinks {
   const PlatformIncomingLinks();
 
-  static const _methods = MethodChannel('org.motorouter/links');
-  static const _events = EventChannel('org.motorouter/links_events');
+  static const _methods = MethodChannel('pl.motoazymut/links');
+  static const _events = EventChannel('pl.motoazymut/links_events');
 
   @override
   Future<String?> takeInitial() async {

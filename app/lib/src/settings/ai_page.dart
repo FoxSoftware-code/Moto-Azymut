@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:moto_router/l10n/app_localizations.dart';
+import 'package:moto_azymut/l10n/app_localizations.dart';
 
 import '../ui/ui.dart';
 

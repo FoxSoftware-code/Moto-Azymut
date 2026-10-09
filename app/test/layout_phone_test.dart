@@ -5,12 +5,12 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart' as core;
-import 'package:moto_router/src/data/instance_config.dart';
-import 'package:moto_router/src/map/map_style.dart';
-import 'package:moto_router/src/navigation/position_source.dart';
-import 'package:moto_router/src/planner/planner_model.dart';
-import 'package:moto_router/src/planner/planner_page.dart';
-import 'package:moto_router/src/ui/ui.dart';
+import 'package:moto_azymut/src/data/instance_config.dart';
+import 'package:moto_azymut/src/map/map_style.dart';
+import 'package:moto_azymut/src/navigation/position_source.dart';
+import 'package:moto_azymut/src/planner/planner_model.dart';
+import 'package:moto_azymut/src/planner/planner_page.dart';
+import 'package:moto_azymut/src/ui/ui.dart';
 import 'package:vector_map_tiles/vector_map_tiles.dart';
 import 'package:vector_tile_renderer/vector_tile_renderer.dart' as vtr;
 import 'l10n_helpers.dart';
@@ -82,7 +82,7 @@ PlannerModel _model() => PlannerModel(
 
 final _instance = InstanceConfig(
   baseUrl: Uri.parse('http://instancja.test'),
-  name: 'moto-router (swietokrzyskie, lokalnie)',
+  name: 'Moto Azymut (swietokrzyskie, lokalnie)',
 );
 
 void main() {

@@ -1,4 +1,4 @@
-/// Logika domenowa moto-routera, wolna od Fluttera.
+/// Logika domenowa Moto Azymutu, wolna od Fluttera.
 ///
 /// Wszystko, co da się policzyć bez ekranu, siedzi tutaj: geometria,
 /// profile, klient routingu, generator pętli, eksport GPX. Aplikacja

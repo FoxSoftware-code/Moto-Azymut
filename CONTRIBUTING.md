@@ -11,7 +11,7 @@ w Bieszczadach, w Kaszubach potrafi wozić po polnych drogach.
 | Kalibracja profili | Przejechać trasę z profilu, opisać co poszło nie tak (patrz niżej) |
 | Tłumaczenia | Są PL i EN. Angielski napisał nie-native — korekta mile widziana. Nowy język: patrz „Dodanie języka” niżej |
 | Kalibracja pętli | `k` zmierzone tylko na świętokrzyskim. Powtórka na grafie z górami albo z północą: `packages/moto_core/tool/calibrate_loop.dart` (opis w nagłówku pliku) |
-| Testy na iOS | Kod jest, buduje się w CI, ale **nikt nie przejechał na tym trasy**. Potrzebne: otwarcie linku `motorouter://` z Wiadomości, skaner QR w słońcu, pozycja przy zgaszonym ekranie |
+| Testy na iOS | Kod jest, buduje się w CI, ale **nikt nie przejechał na tym trasy**. Potrzebne: otwarcie linku `motoazymut://` z Wiadomości, skaner QR w słońcu, pozycja przy zgaszonym ekranie |
 | Testy na nawigacjach motocyklowych | Układ poziomy (faza 8) jest sprawdzony tylko w testach widgetowych. Potrzebne: urządzenie z Androidem 800×480 albo pasek 1280×480 — czytelność panelu w słońcu, trafianie przycisków w rękawicy, „Wygląd” → „Poziomo” po restarcie |
 | Testy jazdy w grupie | Dwa telefony naraz: kolejność kolumny, alert „odpadł" po oddaleniu, powrót po tunelu, zużycie baterii na 200 km |
 | Regiony poza PL | Sprawdzić, czy `build-data.sh REGION=europe/czech-republic` przechodzi |

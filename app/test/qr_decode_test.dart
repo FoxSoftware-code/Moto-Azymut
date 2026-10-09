@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart';
-import 'package:moto_router/src/group/qr_decode.dart';
+import 'package:moto_azymut/src/group/qr_decode.dart';
 import 'package:qr/qr.dart';
 
 final _invite = GroupInvite(

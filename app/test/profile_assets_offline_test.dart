@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:moto_router/src/data/profile_assets.dart';
+import 'package:moto_azymut/src/data/profile_assets.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

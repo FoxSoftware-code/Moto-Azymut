@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:moto_router/src/data/instance_compatibility.dart';
-import 'package:moto_router/src/data/instance_config.dart';
+import 'package:moto_azymut/src/data/instance_compatibility.dart';
+import 'package:moto_azymut/src/data/instance_config.dart';
 
 void main() {
   group('InstanceConfig.fromJson', () {

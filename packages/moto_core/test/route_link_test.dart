@@ -63,7 +63,7 @@ void main() {
   test('śmieci nie udają trasy', () {
     expect(SharedPlan.tryParse('https://example.com/blog'), isNull);
     expect(SharedPlan.tryParse(''), isNull);
-    expect(SharedPlan.tryParse('motorouter://plan#!!!!'), isNull);
+    expect(SharedPlan.tryParse('motoazymut://plan#!!!!'), isNull);
   });
 
   test('nowszy format mówi wprost, że jest nowszy', () {

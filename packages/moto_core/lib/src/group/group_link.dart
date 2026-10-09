@@ -41,7 +41,7 @@ class GroupInvite {
   /// Temat do subskrypcji: wszyscy w tej grupie.
   String get topicFilter => '${GroupMessage.topicRoot}/$topicId/+';
 
-  static const scheme = 'motorouter';
+  static const scheme = 'motoazymut';
   static const host = 'grupa';
   static const _version = 1;
 

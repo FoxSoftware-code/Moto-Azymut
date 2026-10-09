@@ -3,10 +3,10 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart';
-import 'package:moto_router/src/group/group_controller.dart';
-import 'package:moto_router/src/group/mqtt_group_transport.dart';
-import 'package:moto_router/src/navigation/navigation_controller.dart';
-import 'package:moto_router/src/navigation/position_source.dart';
+import 'package:moto_azymut/src/group/group_controller.dart';
+import 'package:moto_azymut/src/group/mqtt_group_transport.dart';
+import 'package:moto_azymut/src/navigation/navigation_controller.dart';
+import 'package:moto_azymut/src/navigation/position_source.dart';
 
 /// Broker zastąpiony listą. Publikacje zostają na miejscu, wiadomości
 /// wpuszczamy z testu — dokładnie tak, jak `NavigationController` testuje

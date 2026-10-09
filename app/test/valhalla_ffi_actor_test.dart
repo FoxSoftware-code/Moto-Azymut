@@ -2,7 +2,7 @@ import 'dart:isolate';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart';
-import 'package:moto_router/src/routing/valhalla_ffi_actor.dart';
+import 'package:moto_azymut/src/routing/valhalla_ffi_actor.dart';
 
 /// Izolata udawana: ten sam protokół, ta sama kolejność wiadomości, tylko
 /// bez biblioteki natywnej. Dzięki temu logika, w której realnie robi się

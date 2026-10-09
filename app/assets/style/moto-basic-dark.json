@@ -1,7 +1,7 @@
 {
   "version": 8,
   "id": "moto-basic-dark",
-  "name": "moto-router basic dark",
+  "name": "moto-azymut basic dark",
   "metadata": {
     "version": "1",
     "comment": "Ciemny wariant moto-basic.json. Ten sam zestaw warstw, ta sama kolejnosc i te same filtry - rozni sie WYLACZNIE paleta. Rozjazd w warstwach lapie test/map_style_test.dart, bo droga widoczna tylko za dnia to blad, ktorego nikt nie zauwazy przed zmierzchem."

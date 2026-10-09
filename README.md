@@ -1,10 +1,8 @@
 <div align="center">
 
-<img src="docs/brand/icon-rounded-256.png" width="128" height="128" alt="Ikona moto-router: kręta droga prowadząca do strzałki azymutu">
+<img src="docs/brand/icon-rounded-256.png" width="128" height="128" alt="Ikona Moto Azymut: kręta droga prowadząca do strzałki azymutu">
 
-# moto-router
-
-*nazwa robocza*
+# Moto Azymut
 
 **Otwarty planer i nawigacja tras motocyklowych.**<br>
 Kręte drogi, boczne asfalty, szutry. Dane z OpenStreetMap. Działa offline.
@@ -21,6 +19,7 @@ Bez kont, bez śledzenia.
 [Self-hosting](#start-self-hosting) ·
 [Roadmapa](#roadmapa-skrót) ·
 [Architektura](ARCHITECTURE.md) ·
+[Prywatność](docs/PRIVACY.md) ·
 [Współpraca](CONTRIBUTING.md)
 
 </div>
@@ -124,10 +123,13 @@ całość otwartą.
 - Nie zbiera telemetrii. Nie ma analytics.
 - Nie wymaga naszego serwera. Postaw własny albo użyj publicznego — twój wybór.
 
+Co dokładnie trafia na serwer, a co zostaje na telefonie:
+[polityka prywatności](docs/PRIVACY.md) ([English](docs/PRIVACY.en.md)).
+
 ## Start (self-hosting)
 
 ```bash
-git clone <repo> && cd moto-router
+git clone https://github.com/FoxSoftware-code/Moto-Azymut.git && cd Moto-Azymut
 
 pip install -r scripts/requirements.txt
 cd scripts && ./build-data.sh          # ~1-2 h dla Polski
@@ -179,7 +181,9 @@ tests/             testy pipeline'u (Python)
 packages/moto_core/ logika domenowa w Darcie, bez Fluttera       GPL-3.0
 app/               klient Flutter                                GPL-3.0
 app/native/        Valhalla FFI (C++, submoduły, build Android/iOS)
-docs/brand/        ikona aplikacji (SVG źródłowe + PNG)
+docs/brand/        ikona i grafiki sklepowe (SVG źródłowe + PNG)
+docs/PRIVACY*.md   polityka prywatności (PL, EN)
+fastlane/          opisy i grafiki do Google Play i F-Droida
 ```
 
 Logika, którą da się policzyć bez ekranu — geometria, profile, klient

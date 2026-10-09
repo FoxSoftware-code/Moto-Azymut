@@ -1,6 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:moto_router/src/navigation/position_source.dart';
+import 'package:moto_azymut/src/navigation/position_source.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -13,7 +13,7 @@ void main() {
     final calls = <String>[];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-      const MethodChannel('org.motorouter/location'),
+      const MethodChannel('pl.motoazymut/location'),
       (call) async {
         calls.add(call.method);
         return null;
@@ -22,7 +22,7 @@ void main() {
     addTearDown(() => TestDefaultBinaryMessengerBinding
         .instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-            const MethodChannel('org.motorouter/location'), null));
+            const MethodChannel('pl.motoazymut/location'), null));
 
     const source = LocationManagerPositionSource();
     final group = source.positions().listen((_) {});

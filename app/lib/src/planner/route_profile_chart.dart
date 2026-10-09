@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:moto_router/l10n/app_localizations.dart';
+import 'package:moto_azymut/l10n/app_localizations.dart';
 import 'package:moto_core/moto_core.dart' as core;
 
 import '../ui/ui.dart';

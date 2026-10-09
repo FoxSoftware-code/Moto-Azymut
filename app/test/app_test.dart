@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:moto_router/main.dart';
-import 'package:moto_router/src/data/settings_store.dart';
+import 'package:moto_azymut/main.dart';
+import 'package:moto_azymut/src/data/settings_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Testy korzenia aplikacji. Krótkie, ale pilnują rzeczy, której nie widać
@@ -9,7 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   testWidgets('ekrany otwierane z poziomu aplikacji idą przez navigatorKey',
       (tester) async {
-    // `context` stanu [MotoRouterApp] siedzi NAD [MaterialApp], więc
+    // `context` stanu [MotoAzymutApp] siedzi NAD [MaterialApp], więc
     // `Navigator.of(context)` z tego miejsca wywala aplikację w chwili
     // otwarcia ekranu regionów („Navigator operation requested with
     // a context that does not include a Navigator"). Klucz jest jedynym
@@ -17,7 +17,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final settings = await SettingsStore.open();
 
-    await tester.pumpWidget(MotoRouterApp(settings: settings));
+    await tester.pumpWidget(MotoAzymutApp(settings: settings));
 
     final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
     expect(app.navigatorKey, isNotNull);
@@ -27,7 +27,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final settings = await SettingsStore.open();
 
-    await tester.pumpWidget(MotoRouterApp(settings: settings));
+    await tester.pumpWidget(MotoAzymutApp(settings: settings));
     await tester.pump();
 
     expect(find.byType(TextField), findsWidgets,

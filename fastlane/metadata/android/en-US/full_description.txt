@@ -1,0 +1,31 @@
+Moto Azymut is an open-source route planner and navigation app for riders who prefer bends to motorways. Twisty roads, quiet back roads, gravel — data from OpenStreetMap. No accounts, no ads, no tracking.
+
+<b>Planning made for motorcycles</b>
+• Five profiles: maximum curves, mountain hairpins, back roads, gravel and fast transit — plus sliders to fine-tune them.
+• A curviness map shows the best roads before you plan anything.
+• Loops: "give me 200 km back to here, as twisty as possible" — with three variants to choose from.
+• Elevation profile, GPX import and export, routes shared as a link.
+• Route library: recent and favourite plans stored on your phone.
+
+<b>Navigation</b>
+• Turn-by-turn with voice guidance in English and Polish.
+• Works offline: download a region and the map and routing work without signal.
+• Landscape layout for phones on a handlebar mount and Android motorcycle navigators.
+
+<b>Group riding</b>
+• Join with a QR code or a link — no sign-up.
+• Live positions of your friends, even with the phone in your pocket.
+• Nothing is stored, and the invite expires after eight hours.
+
+<b>Tracks and Explorer</b>
+• Record your rides and export them to GPX.
+• A map fog reveals the roads you have already ridden.
+
+<b>Private and open</b>
+No telemetry and no accounts. Your route library and tracks stay on your phone. You connect to an instance of your choice — or run your own server from the code in the repository. Planning by sentence (AI) is optional and off by default.
+
+Source code (GPL-3.0): https://github.com/FoxSoftware-code/Moto-Azymut
+
+This is an early version. Bug reports and feedback from real rides are very welcome.
+
+Map © OpenStreetMap contributors.

@@ -12,30 +12,30 @@
 		<string>en</string>
 	</array>
 	<key>CFBundleDisplayName</key>
-	<string>Moto Router</string>
+	<string>Moto Azymut</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<!-- Zaproszenie do grupy i plan trasy przychodza tym samym schematem;
-	     rozdziela je host (motorouter://plan, motorouter://grupa), co robi
+	     rozdziela je host (motoazymut://plan, motoazymut://grupa), co robi
 	     Dart w isGroupLink. Wlasny schemat, a nie https: caly ladunek siedzi
 	     we fragmencie linku, wiec nie ma serwera do zweryfikowania. -->
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>org.motorouter</string>
+			<string>pl.motoazymut</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>motorouter</string>
+				<string>motoazymut</string>
 			</array>
 		</dict>
 	</array>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>moto_router</string>
+	<string>moto_azymut</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

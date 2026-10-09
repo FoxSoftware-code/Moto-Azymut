@@ -1,7 +1,7 @@
 {
   "version": 8,
   "id": "moto-basic",
-  "name": "moto-router basic",
+  "name": "moto-azymut basic",
   "metadata": {
     "version": "1",
     "comment": "Styl pod schemat OpenMapTiles, ktory produkuje Planetiler. Celowo ubogi: na motocyklu liczy sie czytelnosc drogi, nie budynki i POI."

@@ -149,7 +149,7 @@ def make_handler(corridors):
         # Wersja protokolu z Content-Length pozwala na keep-alive.
         # Generator petli robi kilkanascie zapytan pod rzad.
         protocol_version = "HTTP/1.1"
-        server_version = "moto-router-corridors"
+        server_version = "moto-azymut-corridors"
 
         def _send(self, status, payload):
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")

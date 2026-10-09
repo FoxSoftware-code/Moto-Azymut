@@ -1,0 +1,31 @@
+Moto Azymut to otwarty planer i nawigacja dla motocyklistów, którzy wolą zakręty od autostrady. Kręte drogi, boczne asfalty, szutry — dane z OpenStreetMap. Bez kont, bez reklam, bez śledzenia.
+
+<b>Planowanie pod motocykl</b>
+• Pięć profili: maksimum zakrętów, górskie serpentyny, boczne asfalty, szutry i szybki dojazd — plus suwaki do strojenia.
+• Mapa krętości pokazuje najciekawsze drogi, zanim cokolwiek zaplanujesz.
+• Pętle: „daj mi 200 km z powrotem tutaj, jak najbardziej kręte" — trzy warianty do wyboru.
+• Profil wysokości trasy, import i eksport GPX, trasa wysyłana linkiem.
+• Biblioteka tras: ostatnie i ulubione plany zapisane na telefonie.
+
+<b>Nawigacja</b>
+• Zakręt po zakręcie, z zapowiedziami głosowymi po polsku i po angielsku.
+• Działa offline: pobierz region, a mapa i trasa policzą się bez zasięgu.
+• Układ poziomy dla telefonu na uchwycie i nawigacji motocyklowych z Androidem.
+
+<b>Jazda w grupie</b>
+• Dołączasz kodem QR albo linkiem — bez zakładania kont.
+• Pozycje znajomych na żywo, także gdy telefon leży w kieszeni.
+• Nic nie jest zapisywane, a zaproszenie wygasa po ośmiu godzinach.
+
+<b>Ślad i Odkrywca</b>
+• Nagrywanie przejazdów i eksport do GPX.
+• Mgła mapy odsłania drogi, którymi już jechałeś.
+
+<b>Prywatność i otwartość</b>
+Aplikacja nie zbiera telemetrii i nie ma kont. Biblioteka tras i ślady zostają na telefonie. Łączysz się z instancją, którą sam wybierasz — możesz postawić własny serwer z kodu w repozytorium. Planowanie zdaniem (AI) jest opcjonalne i domyślnie wyłączone.
+
+Kod źródłowy (GPL-3.0): https://github.com/FoxSoftware-code/Moto-Azymut
+
+To wczesna wersja. Zgłoszenia błędów i uwagi z tras są bardzo mile widziane.
+
+Mapa © współtwórcy OpenStreetMap.

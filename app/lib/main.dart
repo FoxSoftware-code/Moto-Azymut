@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
-import 'package:moto_router/l10n/app_localizations.dart';
+import 'package:moto_azymut/l10n/app_localizations.dart';
 import 'package:moto_core/moto_core.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -47,11 +47,11 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await MapTileCache.init();
   final settings = await SettingsStore.open();
-  runApp(MotoRouterApp(settings: settings));
+  runApp(MotoAzymutApp(settings: settings));
 }
 
-class MotoRouterApp extends StatefulWidget {
-  const MotoRouterApp({
+class MotoAzymutApp extends StatefulWidget {
+  const MotoAzymutApp({
     super.key,
     required this.settings,
     this.incomingLinks = const PlatformIncomingLinks(),
@@ -59,15 +59,15 @@ class MotoRouterApp extends StatefulWidget {
 
   final SettingsStore settings;
 
-  /// Trasy przychodzące linkiem (`motorouter://plan#…`). Wstrzykiwane,
+  /// Trasy przychodzące linkiem (`motoazymut://plan#…`). Wstrzykiwane,
   /// żeby testy nie potrzebowały Androida.
   final IncomingLinks incomingLinks;
 
   @override
-  State<MotoRouterApp> createState() => _MotoRouterAppState();
+  State<MotoAzymutApp> createState() => _MotoAzymutAppState();
 }
 
-class _MotoRouterAppState extends State<MotoRouterApp>
+class _MotoAzymutAppState extends State<MotoAzymutApp>
     with WidgetsBindingObserver {
   final HttpClientTransport _transport = HttpClientTransport();
 
@@ -1151,7 +1151,7 @@ class _MotoRouterAppState extends State<MotoRouterApp>
     }
     return MaterialApp(
       navigatorKey: _navigator,
-      title: 'moto-router',
+      title: 'Moto Azymut',
       debugShowCheckedModeBanner: false,
       locale: _locale,
       supportedLocales: AppLocalizations.supportedLocales,

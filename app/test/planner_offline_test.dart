@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart' as core;
-import 'package:moto_router/src/data/instance_config.dart';
-import 'package:moto_router/src/planner/planner_model.dart';
-import 'package:moto_router/src/planner/planner_page.dart';
+import 'package:moto_azymut/src/data/instance_config.dart';
+import 'package:moto_azymut/src/planner/planner_model.dart';
+import 'package:moto_azymut/src/planner/planner_page.dart';
 import 'l10n_helpers.dart';
 
 /// Silnik oddający trasę z zadanym [core.RouteSource].

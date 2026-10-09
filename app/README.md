@@ -38,6 +38,25 @@ Przy pierwszym starcie aplikacja pyta o adres instancji — nie ma żadnego
 serwera wpisanego w kod. Podaj własny (`docker compose up` w `server/`)
 albo publiczny, któremu ufasz.
 
+## Podpisywanie wydania
+
+Google Play nie przyjmie pliku podpisanego kluczem debug, a bez
+`android/key.properties` release podpisuje się właśnie nim. Klucz
+generuje się raz i trzyma **poza repo** (zgubiony klucz uploadu da się
+zresetować przez Play Console, ale trwa to kilka dni):
+
+```bash
+keytool -genkey -v -keystore ~/moto-azymut-upload.jks \
+  -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+cp android/key.properties.example android/key.properties   # i uzupełnij
+flutter build appbundle --release
+```
+
+`storeFile` w `key.properties` jest względny wobec `android/` — można też
+podać ścieżkę bezwzględną. Gotowy plik leży w
+`build/app/outputs/bundle/release/app-release.aab`. Teksty i grafiki do
+sklepów: [`fastlane/metadata/android/`](../fastlane/metadata/android/).
+
 ## Assety profili
 
 `app/assets/profiles/` to kopia katalogu `profiles/` z korzenia repo —
@@ -144,5 +163,5 @@ w terenie:
 - czas pierwszej i kolejnej trasy; pamięć podczas pętli z ośmioma kandydatami
 - trasa Kielce → Bieszczady **w trybie samolotowym**
 - przeliczenie po zjeździe z trasy bez zasięgu
-- kanały Kotlina: lokalizacja (`org.motorouter/location`) i linki
+- kanały Kotlina: lokalizacja (`pl.motoazymut/location`) i linki
 - czy pobranie 200 MB grafu wznawia się po zerwaniu połączenia

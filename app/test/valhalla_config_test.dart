@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:moto_router/src/data/valhalla_config.dart';
+import 'package:moto_azymut/src/data/valhalla_config.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

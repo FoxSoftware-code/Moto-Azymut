@@ -15,10 +15,10 @@ import UIKit
 @main
 @objc class AppDelegate: FlutterAppDelegate {
 
-  private let eventsChannel = "org.motorouter/location"
-  private let controlChannel = "org.motorouter/location_control"
-  private let linksChannel = "org.motorouter/links"
-  private let linkEventsChannel = "org.motorouter/links_events"
+  private let eventsChannel = "pl.motoazymut/location"
+  private let controlChannel = "pl.motoazymut/location_control"
+  private let linksChannel = "pl.motoazymut/links"
+  private let linkEventsChannel = "pl.motoazymut/links_events"
 
   private let locations = LocationBridge()
   private let links = LinkBridge()
@@ -79,8 +79,8 @@ import UIKit
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
-  /// Link do dzialajacej juz aplikacji: `motorouter://plan#…` albo
-  /// `motorouter://grupa#…`. Rozdzial robi Dart po hoscie (`isGroupLink`),
+  /// Link do dzialajacej juz aplikacji: `motoazymut://plan#…` albo
+  /// `motoazymut://grupa#…`. Rozdzial robi Dart po hoscie (`isGroupLink`),
   /// tak samo jak na Androidzie - tutaj przepuszczamy oba.
   ///
   /// Zwracamy `super`, a nie `true`: inaczej zabralibysmy linki wtyczkom,

@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:moto_router/src/map/map_style.dart';
+import 'package:moto_azymut/src/map/map_style.dart';
 import 'package:vector_tile_renderer/vector_tile_renderer.dart' as vtr;
 
 /// Styl mapy jest zwykłym plikiem JSON, więc łatwo go zepsuć niezauważenie.

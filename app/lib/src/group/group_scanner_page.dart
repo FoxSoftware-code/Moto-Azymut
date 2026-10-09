@@ -6,7 +6,7 @@ import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:moto_core/moto_core.dart';
-import 'package:moto_router/l10n/app_localizations.dart';
+import 'package:moto_azymut/l10n/app_localizations.dart';
 
 import '../ui/ui.dart';
 import 'qr_decode.dart';
@@ -252,7 +252,7 @@ class _WklejLinkState extends State<_WklejLink> {
           autofocus: true,
           maxLines: 3,
           decoration: InputDecoration(
-            hintText: 'motorouter://grupa#…',
+            hintText: 'motoazymut://grupa#…',
             errorText: _blad?.call(AppLocalizations.of(context)),
           ),
           onSubmitted: (_) => _zatwierdz(),

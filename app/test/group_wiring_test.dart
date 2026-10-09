@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart';
-import 'package:moto_router/src/data/instance_config.dart';
-import 'package:moto_router/src/data/settings_store.dart';
+import 'package:moto_azymut/src/data/instance_config.dart';
+import 'package:moto_azymut/src/data/settings_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 InstanceConfig _instance({

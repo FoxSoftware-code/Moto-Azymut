@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart';
-import 'package:moto_router/src/data/sqlite_corridor_source.dart';
+import 'package:moto_azymut/src/data/sqlite_corridor_source.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 /// Parzystość z instancją.

@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:moto_router/l10n/app_localizations.dart';
+import 'package:moto_azymut/l10n/app_localizations.dart';
 
 /// „Liczę…” na mapie. Zwykła trasa wraca w sekundę, pętla to kilkanaście
 /// zapytań — bez licznika ekran wygląda na zawieszony i ludzie zabijają

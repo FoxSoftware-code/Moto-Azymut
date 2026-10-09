@@ -41,7 +41,7 @@ abstract class BackgroundLocation {
 class PlatformBackgroundLocation implements BackgroundLocation {
   const PlatformBackgroundLocation();
 
-  static const _methods = MethodChannel('org.motorouter/location_control');
+  static const _methods = MethodChannel('pl.motoazymut/location_control');
 
   @override
   Future<void> setActive(bool active) async {
@@ -75,8 +75,8 @@ class RecordingBackgroundLocation implements BackgroundLocation {
 class LocationManagerPositionSource implements PositionSource {
   const LocationManagerPositionSource();
 
-  static const _events = EventChannel('org.motorouter/location');
-  static const _methods = MethodChannel('org.motorouter/location_control');
+  static const _events = EventChannel('pl.motoazymut/location');
+  static const _methods = MethodChannel('pl.motoazymut/location_control');
 
   @override
   Future<bool> ensurePermission() async {

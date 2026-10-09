@@ -5,9 +5,9 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart' as core;
-import 'package:moto_router/src/data/region_store.dart';
-import 'package:moto_router/src/data/regions_client.dart';
-import 'package:moto_router/src/settings/regions_page.dart';
+import 'package:moto_azymut/src/data/region_store.dart';
+import 'package:moto_azymut/src/data/regions_client.dart';
+import 'package:moto_azymut/src/settings/regions_page.dart';
 import 'l10n_helpers.dart';
 
 class _Downloader implements FileDownloader {

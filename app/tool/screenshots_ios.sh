@@ -19,7 +19,7 @@ SIM=${1:-$(xcrun simctl list devices booted -j \
 d=json.load(sys.stdin)["devices"]
 print(next(x["udid"] for v in d.values() for x in v if x["state"]=="Booted"))')}
 INSTANCE=${2:-http://127.0.0.1:8080}
-BUNDLE=org.motorouter.motoRouter
+BUNDLE=pl.motoazymut.app
 OUT=${0:A:h}/../../docs/screenshots
 FLAG=$(mktemp -t moto-screenshots)
 

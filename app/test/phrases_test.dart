@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart' as core;
-import 'package:moto_router/src/text/pl_phrases.dart';
+import 'package:moto_azymut/src/text/pl_phrases.dart';
 
 core.Instruction _i({
   required int sign,

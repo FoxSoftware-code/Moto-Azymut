@@ -18,7 +18,7 @@ val valhallaSources = file("../../native/third_party/valhalla/CMakeLists.txt")
 val nativeEngine = valhallaSources.exists()
 
 android {
-    namespace = "org.motorouter.moto_router"
+    namespace = "pl.motoazymut.app"
     compileSdk = 36
     ndkVersion = "27.0.12077973"
 
@@ -28,8 +28,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "org.motorouter.moto_router"
+        applicationId = "pl.motoazymut.app"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = 24
@@ -71,11 +70,32 @@ android {
         }
     }
 
+    // Klucz wydania siedzi poza repo: android/key.properties (w .gitignore)
+    // wskazuje na plik .jks. Bez niego release podpisuje sie kluczem debug -
+    // tak buduje CI i `flutter run --release`, a Play Console takiego pliku
+    // i tak nie przyjmie, wiec nie da sie go wypuscic przez pomylke.
+    // F-Droid podpisuje wlasnym kluczem i key.properties nie potrzebuje.
+    // Jak wygenerowac klucz: app/README.md -> "Podpisywanie wydania".
+    val keyProperties = java.util.Properties().apply {
+        val file = rootProject.file("key.properties")
+        if (file.exists()) file.inputStream().use { load(it) }
+    }
+    val releaseSigning = keyProperties.getProperty("storeFile") != null
+
+    signingConfigs {
+        if (releaseSigning) {
+            create("release") {
+                storeFile = rootProject.file(keyProperties.getProperty("storeFile"))
+                storePassword = keyProperties.getProperty("storePassword")
+                keyAlias = keyProperties.getProperty("keyAlias")
+                keyPassword = keyProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (releaseSigning) "release" else "debug")
         }
     }
 }

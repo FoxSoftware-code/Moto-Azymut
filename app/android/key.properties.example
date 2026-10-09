@@ -1,0 +1,6 @@
+# Skopiuj do key.properties (jest w .gitignore) i uzupelnij.
+# storeFile: sciezka bezwzgledna albo wzgledna wobec katalogu android/.
+storeFile=/Users/TWOJ_LOGIN/moto-azymut-upload.jks
+storePassword=
+keyAlias=upload
+keyPassword=

@@ -43,7 +43,7 @@ class SharedPlan {
 
   bool get isLoop => loopDistanceM != null;
 
-  static const scheme = 'motorouter';
+  static const scheme = 'motoazymut';
   static const _version = 1;
 
   /// Domyślny adres: własny schemat aplikacji. Działa bez sieci i bez

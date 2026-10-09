@@ -140,6 +140,6 @@
 	}
 
 	handle {
-		respond "moto-router instance. GET /instance.json" 200
+		respond "Moto Azymut instance. GET /instance.json" 200
 	}
 }

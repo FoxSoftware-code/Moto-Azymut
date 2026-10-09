@@ -579,10 +579,10 @@ trasa biegła.
 Ładunek siedzi we **fragmencie** (`#`), a nie w zapytaniu. Fragment nie
 trafia do logów serwera, na który link wskazuje, ani do `Referer` —
 projekt bez kont i bez telemetrii nie powinien mieć czyjejś trasy
-w cudzym access logu. Schemat jest własny (`motorouter://plan#…`), więc
+w cudzym access logu. Schemat jest własny (`motoazymut://plan#…`), więc
 nie ma serwera, który miałby cokolwiek hostować, i nie ma czego wygaszać.
 
-Android oddaje link **własnym kanałem** (`org.motorouter/links`), tą samą
+Android oddaje link **własnym kanałem** (`pl.motoazymut/links`), tą samą
 drogą co pozycję — bez `uni_links` i bez `app_links`. Ta sama decyzja,
 co przy `LocationManager`: kilkanaście linii Kotlina jest tańsze niż
 kolejna zależność do audytu przed F-Droidem.

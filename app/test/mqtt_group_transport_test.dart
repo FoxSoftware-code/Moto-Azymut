@@ -3,7 +3,7 @@ import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart';
-import 'package:moto_router/src/group/mqtt_group_transport.dart';
+import 'package:moto_azymut/src/group/mqtt_group_transport.dart';
 
 void main() {
   group('adres brokera dla mqtt_client', () {

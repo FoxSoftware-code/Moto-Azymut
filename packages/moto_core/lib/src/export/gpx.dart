@@ -7,7 +7,7 @@ import '../track/recorded_track.dart';
 /// Atrybucja OSM jest **wymogiem licencji ODbL**, nie ozdobą — dlatego
 /// siedzi w metadanych każdego pliku i nie da się jej wyłączyć parametrem.
 class GpxExporter {
-  const GpxExporter({this.creator = 'moto-router'});
+  const GpxExporter({this.creator = 'Moto Azymut'});
 
   final String creator;
 

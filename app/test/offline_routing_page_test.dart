@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart';
-import 'package:moto_router/src/settings/offline_routing_page.dart';
+import 'package:moto_azymut/src/settings/offline_routing_page.dart';
 import 'l10n_helpers.dart';
 
 Widget _ekran({

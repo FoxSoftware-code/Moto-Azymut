@@ -1,4 +1,4 @@
-# Konfiguracja GraphHoppera dla moto-router.
+# Konfiguracja GraphHoppera dla Moto Azymut.
 #
 # ZASADA NADRZEDNA: tryb flexible + landmarks, BEZ contraction hierarchies.
 # CH przyspiesza routing, ale zamraza wagi na etapie importu - custom models

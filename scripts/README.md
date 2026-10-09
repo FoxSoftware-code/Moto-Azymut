@@ -141,7 +141,7 @@ bo bez modelu językowego nikt o te punkty nie pyta.
 ## Cron
 
 ```cron
-0 3 1 * * cd /opt/moto-router/scripts && ./build-data.sh >> /var/log/moto-data.log 2>&1
+0 3 1 * * cd /opt/moto-azymut/scripts && ./build-data.sh >> /var/log/moto-data.log 2>&1
 ```
 
 Po przebudowie zrestartuj GraphHoppera — graf nie przeładowuje się sam.

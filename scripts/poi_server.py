@@ -159,7 +159,7 @@ def _categories(params):
 def make_handler(poi):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
-        server_version = "moto-router-poi"
+        server_version = "moto-azymut-poi"
 
         def _send(self, status, payload):
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")

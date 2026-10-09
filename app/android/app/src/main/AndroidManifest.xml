@@ -20,7 +20,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 
     <application
-        android:label="moto-router"
+        android:label="Moto Azymut"
         android:usesCleartextTraffic="true"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
@@ -52,12 +52,12 @@
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
-                <data android:scheme="motorouter" android:host="plan"/>
+                <data android:scheme="motoazymut" android:host="plan"/>
                 <!-- Zaproszenie do grupy. Ten sam schemat, inny host: caly
                      ladunek (adres brokera, temat, termin waznosci) siedzi we
                      fragmencie, wiec tak samo nie ma czego hostowac. Rozdzial
                      robi Dart po hoscie - patrz _onLink w main.dart. -->
-                <data android:scheme="motorouter" android:host="grupa"/>
+                <data android:scheme="motoazymut" android:host="grupa"/>
             </intent-filter>
         </activity>
         <service

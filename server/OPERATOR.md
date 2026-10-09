@@ -1,6 +1,6 @@
 # Nota dla operatora instancji
 
-Krótki opis tego, co przechodzi przez Twoją instancję moto-router i jak
+Krótki opis tego, co przechodzi przez Twoją instancję Moto Azymut i jak
 długo tam zostaje. Przydatne przy publicznym serwerze w Polsce — użytkownicy
 aplikacji widzą deklarację z `instance.json`, a Ty odpowiadasz za to, co
 naprawdę robisz z ruchem.
@@ -45,8 +45,10 @@ może trafić na dysk. Wtedy zmień deklarację prywatności (patrz niżej).
 
 ### Aplikacja na telefonie
 
-Aplikacja nie zbiera telemetrii i nie wymaga kont. Trasy nie mają historii
-po stronie klienta — pozycje w grupie idą tylko na broker wybranej instancji.
+Aplikacja nie zbiera telemetrii i nie wymaga kont. Biblioteka tras i nagrane
+ślady zostają na telefonie — na instancję nie trafiają. Pozycje w grupie idą
+tylko na broker wybranej instancji. Pełna polityka prywatności:
+[`docs/PRIVACY.md`](../docs/PRIVACY.md).
 
 ## Pole `privacy.model` w `instance.json`
 

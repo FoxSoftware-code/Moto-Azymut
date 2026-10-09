@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart';
-import 'package:moto_router/src/data/route_library_store.dart';
+import 'package:moto_azymut/src/data/route_library_store.dart';
 
 SavedRoute _route(String id, double lat) => SavedRoute(
       id: id,

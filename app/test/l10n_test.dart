@@ -4,14 +4,14 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart' as core;
-import 'package:moto_router/l10n/app_localizations.dart';
-import 'package:moto_router/main.dart';
-import 'package:moto_router/src/data/settings_store.dart';
-import 'package:moto_router/src/settings/appearance_page.dart';
-import 'package:moto_router/src/text/en_phrases.dart';
-import 'package:moto_router/src/text/phrases.dart';
-import 'package:moto_router/src/text/pl_phrases.dart';
-import 'package:moto_router/src/ui/ui.dart';
+import 'package:moto_azymut/l10n/app_localizations.dart';
+import 'package:moto_azymut/main.dart';
+import 'package:moto_azymut/src/data/settings_store.dart';
+import 'package:moto_azymut/src/settings/appearance_page.dart';
+import 'package:moto_azymut/src/text/en_phrases.dart';
+import 'package:moto_azymut/src/text/phrases.dart';
+import 'package:moto_azymut/src/text/pl_phrases.dart';
+import 'package:moto_azymut/src/ui/ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 Map<String, Object?> _arb(String lang) =>
@@ -150,7 +150,7 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       final settings = await SettingsStore.open();
 
-      await tester.pumpWidget(MotoRouterApp(settings: settings));
+      await tester.pumpWidget(MotoAzymutApp(settings: settings));
       await tester.pumpAndSettle();
 
       expect(find.text('Instance address'), findsOneWidget);
@@ -163,7 +163,7 @@ void main() {
       SharedPreferences.setMockInitialValues({'language': 'pl'});
       final settings = await SettingsStore.open();
 
-      await tester.pumpWidget(MotoRouterApp(settings: settings));
+      await tester.pumpWidget(MotoAzymutApp(settings: settings));
       await tester.pumpAndSettle();
 
       expect(find.text('Adres instancji'), findsOneWidget);

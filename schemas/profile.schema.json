@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/moto-router/schemas/profile.schema.json",
-  "title": "moto-router route profile",
-  "description": "Podzbior GraphHopper custom model uzywany przez moto-router. Plik z profiles/ jest wysylany jako `custom_model` w zadaniu POST /route przy ch.disable=true.",
+  "$id": "https://github.com/FoxSoftware-code/Moto-Azymut/schemas/profile.schema.json",
+  "title": "Moto Azymut route profile",
+  "description": "Podzbior GraphHopper custom model uzywany przez Moto Azymut. Plik z profiles/ jest wysylany jako `custom_model` w zadaniu POST /route przy ch.disable=true.",
   "type": "object",
   "additionalProperties": false,
   "properties": {

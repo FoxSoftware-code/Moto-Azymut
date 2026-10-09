@@ -111,7 +111,7 @@ void main() {
 
     test('ładunek siedzi we fragmencie, nie w zapytaniu', () {
       final uri = invite.toUri();
-      expect(uri.scheme, 'motorouter');
+      expect(uri.scheme, 'motoazymut');
       expect(uri.host, 'grupa');
       expect(uri.fragment, isNotEmpty);
       expect(uri.query, isEmpty);

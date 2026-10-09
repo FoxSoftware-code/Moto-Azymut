@@ -1,4 +1,4 @@
-package org.motorouter.moto_router
+package pl.motoazymut.app
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -43,10 +43,10 @@ class LocationService : Service() {
         @Volatile
         var sink: EventChannel.EventSink? = null
 
-        const val ACTION_START = "org.motorouter.location.START"
-        const val ACTION_STOP = "org.motorouter.location.STOP"
+        const val ACTION_START = "pl.motoazymut.location.START"
+        const val ACTION_STOP = "pl.motoazymut.location.STOP"
 
-        private const val CHANNEL_ID = "moto_router_location"
+        private const val CHANNEL_ID = "moto_azymut_location"
         private const val NOTIFICATION_ID = 4712
     }
 
@@ -124,7 +124,7 @@ class LocationService : Service() {
         // NotificationCompat, a nie Notification.Builder: konstruktor
         // z identyfikatorem kanalu istnieje dopiero od API 26, a minSdk to 24.
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("moto-router podaje twoja pozycje")
+            .setContentTitle("Moto Azymut podaje twoja pozycje")
             .setContentText("Grupa widzi, gdzie jestes. Dotknij, by wrocic.")
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setPriority(NotificationCompat.PRIORITY_LOW)

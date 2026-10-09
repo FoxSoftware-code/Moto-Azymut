@@ -4,9 +4,9 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart' as core;
-import 'package:moto_router/src/data/region_store.dart';
-import 'package:moto_router/src/text/pl_phrases.dart';
-import 'package:moto_router/src/data/regions_client.dart';
+import 'package:moto_azymut/src/data/region_store.dart';
+import 'package:moto_azymut/src/text/pl_phrases.dart';
+import 'package:moto_azymut/src/data/regions_client.dart';
 
 /// Serwer plików bez sieci. Umie to, co Caddy: całość albo ogon od offsetu
 /// (206), a na żądanie potrafi się zerwać w połowie transmisji.

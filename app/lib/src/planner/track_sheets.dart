@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:moto_router/l10n/app_localizations.dart';
+import 'package:moto_azymut/l10n/app_localizations.dart';
 import 'package:moto_core/moto_core.dart' as core;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';

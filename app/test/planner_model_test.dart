@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moto_core/moto_core.dart';
-import 'package:moto_router/src/planner/planner_model.dart';
+import 'package:moto_azymut/src/planner/planner_model.dart';
 
 /// Silnik zastępczy z ręczną kontrolą momentu odpowiedzi — bez tego nie da
 /// się sprawdzić wyścigu między szybkimi zmianami punktów.

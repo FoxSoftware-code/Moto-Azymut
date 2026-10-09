@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:moto_router/src/settings/appearance_page.dart';
-import 'package:moto_router/src/ui/ui.dart';
+import 'package:moto_azymut/src/settings/appearance_page.dart';
+import 'package:moto_azymut/src/ui/ui.dart';
 import 'l10n_helpers.dart';
 
 /// Motyw jest jedyną rzeczą, którą widać na **każdym** ekranie, więc jego
